@@ -9,7 +9,7 @@ from lightbox.optics import (OPTIMIZER_NOZZLE_DIAMETER_MM, thickness_map,
 from lightbox.geometry import voxel_surface, is_watertight, connected_components, write_ascii_stl, write_binary_stl, add_frame_and_bridges, add_hidden_bridges, remove_small_features, smooth_print_data
 from lightbox.cli import DEFAULT_CONNECTOR_DEPTH_MM, DEFAULT_STL_DIMENSIONS_MM, discover_images, export, generate_one, mesh_inputs, parse_points, reinforce_connectors, reinforce_frame, scale_mesh_to_dimensions
 from lightbox.ai import SAM_MODELS, LocalAI, assign_depth_layers, assign_prompted_layers, apply_ai_decomposition, filter_segments, normalize_depth, select_ai_device
-from lightbox.view import ConnectorCache, automatic_view, brush_cursor_diameter, connector_masks, connector_view_preview, image_view_preview, source_image_preview, supports_drag_paint, valid_segment_indices, view_for_tool
+from lightbox.view import ConnectorCache, automatic_view, brush_cursor_diameter, connector_masks, connector_view_preview, floating_parts, floating_parts_preview, image_view_preview, source_image_preview, supports_drag_paint, valid_segment_indices, view_for_tool
 from lightbox.keybindings import COMMANDS, DEFAULT_BINDINGS, KeybindingStore, dispatch_keybinding
 
 
@@ -349,6 +349,28 @@ def test_backlit_and_layer_depth_use_nozzle_resolved_detail():
 def test_components():
     mask=np.array([[1,0,1],[1,0,0]],bool)
     assert sorted(map(len,connected_components(mask)))==[1,2]
+
+
+def test_floating_parts_excludes_largest_connected_body_and_highlights_rest():
+    mask=np.zeros((7,9),bool)
+    mask[1:5,1:5]=True
+    mask[0,8]=True
+    mask[5:7,7:9]=True
+    detached=floating_parts(mask)
+    assert detached.sum()==5
+    assert not detached[1:5,1:5].any()
+    assert detached[0,8] and detached[5:7,7:9].all()
+    preview,preview_detached=floating_parts_preview(mask)
+    assert np.array_equal(preview_detached,detached)
+    assert np.array_equal(preview[2,2],[139,108,255])
+    assert np.array_equal(preview[0,8],[255,220,140])
+
+
+def test_floating_parts_is_empty_for_zero_or_one_component():
+    empty=np.zeros((3,4),bool)
+    connected=empty.copy();connected[1,1:3]=True
+    assert not floating_parts(empty).any()
+    assert not floating_parts(connected).any()
 
 
 def test_small_sparse_islands_and_pinholes_are_cleaned_by_physical_area():

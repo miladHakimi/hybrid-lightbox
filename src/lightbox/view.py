@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .geometry import add_frame_and_bridges, add_hidden_bridges
+from .geometry import add_frame_and_bridges, add_hidden_bridges, connected_components
 
 
 def automatic_view(current, proposed):
@@ -86,6 +86,32 @@ def source_image_preview(image, mask, mask_source_index, active_source_index):
     if mask_source_index != active_source_index:
         return np.asarray(image).copy()
     return image_view_preview(image, mask)
+
+
+def floating_parts(mask):
+    """Return every disconnected mask component except the largest one."""
+    source = np.asarray(mask, bool)
+    result = np.zeros_like(source)
+    components = connected_components(source)
+    if len(components) <= 1:
+        return result
+    main_index = max(range(len(components)), key=lambda index: len(components[index]))
+    for index, component in enumerate(components):
+        if index != main_index:
+            result[component[:, 0], component[:, 1]] = True
+    return result
+
+
+def floating_parts_preview(mask):
+    """Render a layer mask with detached components in warning colors."""
+    source = np.asarray(mask, bool)
+    detached = floating_parts(source)
+    array = np.zeros((*source.shape, 3), np.uint8)
+    array[:] = [18, 21, 27]
+    array[source] = [139, 108, 255]
+    array[detached] = [255, 91, 91]
+    array[mask_outline(detached)] = [255, 220, 140]
+    return array, detached
 
 
 def connector_masks(project):

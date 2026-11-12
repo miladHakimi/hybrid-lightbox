@@ -80,6 +80,19 @@ def test_full_mask_action_selects_the_entire_current_layer():
     assert "Selected mask" in implementation
 
 
+def test_floating_parts_button_opens_diagnostic_layer_view():
+    source=(Path(__file__).parents[1]/"src/lightbox/app.py").read_text()
+    tree=ast.parse(source)
+    main_window=next(node for node in tree.body if isinstance(node,ast.ClassDef) and node.name=="MainWindow")
+    method=next(node for node in main_window.body if isinstance(node,ast.FunctionDef) and node.name=="highlight_floating_parts")
+    implementation=ast.get_source_segment(source,method)
+    assert 'QPushButton("Highlight floating parts"' in source
+    assert "self.floating_parts_button.clicked.connect(self.highlight_floating_parts)" in source
+    assert 'self.view_box.setCurrentText("Floating parts")' in implementation
+    assert 'elif self.view=="Floating parts"' in source
+    assert "floating_parts_preview(self.project.output_mask(layer_index))" in source
+
+
 def test_main_image_and_illustration_share_a_resizable_horizontal_splitter():
     pytest.importorskip("PySide6")
     script = textwrap.dedent(
