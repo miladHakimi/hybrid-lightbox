@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from .model import Project
+from .model import LayerMode, Material, Project
 from .optics import (OPTIMIZER_NOZZLE_DIAMETER_MM, combined_transmission,
                      layer_thickness, optimize_rear_openings, preview_u8)
 from .geometry import (voxel_surface, write_binary_stl, is_watertight,
@@ -238,9 +238,135 @@ def parse_points(value: str | None) -> list[tuple[float,float]] | None:
     return result
 
 
+def project_summary(project: Project) -> dict:
+    """Describe editable project state for people and automation."""
+    return {
+        "sources": [{"index": i + 1, "name": source.name,
+                     "segments": len(source.segment_masks), "has_depth": source.depth_map is not None}
+                    for i, source in enumerate(project.sources)],
+        "active_source": project.active_source_index + 1,
+        "layers": [{"index": i + 1, "name": layer.name, "source": layer.source_index + 1,
+                    "mode": layer.mode.value, "enabled": layer.enabled,
+                    "linked_to_next": layer.fuse_with_next,
+                    "offset": [layer.offset_x, layer.offset_y],
+                    "scale": [layer.output_scale_x, layer.output_scale_y],
+                    "rotation": layer.rotation_degrees,
+                    "material": {"minimum_mm": layer.material.minimum_mm,
+                                 "maximum_mm": layer.material.maximum_mm,
+                                 "attenuation_per_mm": layer.material.attenuation_per_mm,
+                                 "gamma": layer.material.gamma}}
+                   for i, layer in enumerate(project.layers)],
+        "physical_layers": len(project.physical_layer_groups()),
+        "width_mm": project.width_mm, "height_mm": project.height_mm,
+        "mesh_resolution_mm": project.mesh_resolution_mm,
+        "structure_mode": project.structure_mode,
+    }
+
+
+def user_index(value: int | None, count: int, label: str) -> int:
+    if value is None:raise ValueError(f"--{label} is required")
+    index=value-1
+    if not 0<=index<count:raise ValueError(f"{label} must be between 1 and {count}")
+    return index
+
+
+def edit_project(a) -> dict:
+    """Apply one non-interactive app-style edit and persist it to an .hbox file."""
+    project=Project.load(a.project);action=a.action;result={"action":action}
+    if action=="add-source":
+        if a.image is None:raise ValueError("--image is required")
+        result["source_added"]=project.add_source(a.image,a.image_resolution)+1
+    elif action=="segment-source":
+        project.select_source(user_index(a.source,len(project.sources),"source"))
+        from .ai import LocalAI
+        depth,masks=LocalAI(use_segmentation=not a.depth_only,segmentation_quality=a.segmentation_quality,
+                            minimum_segment_area=a.min_segment_area).decompose(
+            project.image,len(project.layers),lambda message:print(message,file=sys.stderr,flush=True),a.sam_points)
+        project.depth_map=np.asarray(depth,dtype=np.float32)
+        project.segment_masks=[np.asarray(mask,dtype=bool) for mask in masks]
+        result["segments"]=len(masks)
+    elif action=="auto-assign":
+        project.select_source(user_index(a.source,len(project.sources),"source"))
+        if project.depth_map is None or not project.segment_masks:raise ValueError("Source must be segmented before auto-assignment")
+        from .ai import apply_ai_decomposition, assign_depth_layers
+        masks=assign_depth_layers(project.depth_map,project.segment_masks,len(project.layers),a.depth_separation)
+        apply_ai_decomposition(project,project.depth_map,masks);result["layers_assigned"]=len(masks)
+    elif action=="remove-source":
+        source=user_index(a.source,len(project.sources),"source")
+        result["layers_cleared"]=[i+1 for i in project.remove_source(source)]
+    elif action=="add-layer":
+        if a.source is not None:project.select_source(user_index(a.source,len(project.sources),"source"))
+        project.add_blank_layer();result["layer_added"]=len(project.layers)
+    elif action=="remove-layer":
+        project.remove_layer(user_index(a.layer,len(project.layers),"layer"));result["layer_removed"]=a.layer
+    elif action=="move-layer":
+        project.move_layer(user_index(a.layer,len(project.layers),"layer"),user_index(a.other,len(project.layers),"other"));result["destination"]=a.other
+    elif action=="link-layer":
+        layer=user_index(a.layer,len(project.layers)-1,"layer")
+        if a.state is None:raise ValueError("--state is required")
+        project.layers[layer].fuse_with_next=a.state=="on";result["linked"]=a.state=="on"
+    elif action=="set-layer":
+        layer_index=user_index(a.layer,len(project.layers),"layer")
+        targets=range(len(project.layers)) if a.all else (layer_index,)
+        source=user_index(a.source,len(project.sources),"source") if a.source is not None else None
+        for index in targets:
+            layer=project.layers[index]
+            material=Material(a.minimum if a.minimum is not None else layer.material.minimum_mm,
+                              a.maximum if a.maximum is not None else layer.material.maximum_mm,
+                              a.attenuation if a.attenuation is not None else layer.material.attenuation_per_mm,
+                              a.gamma if a.gamma is not None else layer.material.gamma,layer.material.invert)
+            material.validate();layer.material=material
+            if a.mode is not None:layer.mode=LayerMode(a.mode)
+            if a.state is not None:layer.enabled=a.state=="on"
+            if source is not None:project.prepare_layer_for_source(index,source)
+        result["layers_updated"]=[i+1 for i in targets]
+    elif action=="transform-layer":
+        layer=project.layers[user_index(a.layer,len(project.layers),"layer")]
+        for name,attribute in (("x","offset_x"),("y","offset_y"),("scale_x","scale_x"),("scale_y","scale_y"),("rotation","rotation_degrees")):
+            value=getattr(a,name)
+            if value is not None:setattr(layer,attribute,value)
+        if layer.output_scale_x<=0 or layer.output_scale_y<=0:raise ValueError("Layer scales must be positive")
+    elif action in ("full-mask","clear-mask","add-mask","subtract-mask","fill-gaps"):
+        target=user_index(a.layer,len(project.layers),"layer")
+        if action=="full-mask":changed=project.fill_layer_mask(target,user_index(a.source,len(project.sources),"source") if a.source else None)
+        elif action=="clear-mask":
+            layer=project.layers[target];changed=int(project.output_mask(target).sum());layer.mask[:]=False;layer.output_additions[:]=False;layer.output_subtractions[:]=False
+        elif action=="fill-gaps":changed=project.fill_uncovered(target,a.overlap)
+        else:
+            other=user_index(a.other,len(project.layers),"other")
+            changed=project.add_layer(target,other) if action=="add-mask" else project.subtract_layer(target,other)
+        result["pixels_changed"]=changed
+    elif action=="crop-source":
+        project.select_source(user_index(a.source,len(project.sources),"source"))
+        if a.crop is None:raise ValueError("--crop LEFT TOP RIGHT BOTTOM is required")
+        project.crop(*a.crop)
+    elif action=="clean-masks":result["pixels_removed"]=project.remove_thin_features_from_all_masks(a.minimum_width)
+    elif action=="set-project":
+        mapping={"width":"width_mm","mesh_resolution":"mesh_resolution_mm","print_smoothing":"print_smoothing_mm","structure":"structure_mode","backing_thickness":"backing_thickness_mm","frame_width":"frame_width_mm","frame_thickness":"frame_thickness_mm"}
+        for name,attribute in mapping.items():
+            value=getattr(a,name)
+            if value is not None:setattr(project,attribute,value)
+        if min(project.width_mm,project.mesh_resolution_mm,project.frame_width_mm,project.frame_thickness_mm)<=0:raise ValueError("Project dimensions must be positive")
+    project.save(a.project);return {"project":str(a.project),**result}
+
+
+def add_project_commands(sub) -> None:
+    info=sub.add_parser("project-info",help="show editable state in an .hbox project");info.add_argument("project",type=Path)
+    edit=sub.add_parser("project-edit",help="edit sources, layers, masks, transforms, and settings in an .hbox project")
+    edit.add_argument("project",type=Path);edit.add_argument("action",choices=("add-source","remove-source","segment-source","auto-assign","add-layer","remove-layer","move-layer","link-layer","set-layer","transform-layer","full-mask","clear-mask","add-mask","subtract-mask","fill-gaps","crop-source","clean-masks","set-project"))
+    edit.add_argument("--image",type=Path);edit.add_argument("--image-resolution",type=int);edit.add_argument("--source",type=int);edit.add_argument("--layer",type=int);edit.add_argument("--other",type=int);edit.add_argument("--state",choices=("on","off"));edit.add_argument("--all",action="store_true")
+    edit.add_argument("--mode",choices=tuple(mode.value for mode in LayerMode));edit.add_argument("--minimum",type=float);edit.add_argument("--maximum",type=float);edit.add_argument("--attenuation",type=float);edit.add_argument("--gamma",type=float)
+    edit.add_argument("--depth-only",action="store_true");edit.add_argument("--segmentation-quality",choices=("fast","base","balanced","accurate","hq"),default="accurate");edit.add_argument("--min-segment-area",type=int,default=100);edit.add_argument("--sam-points",type=parse_points);edit.add_argument("--depth-separation",type=float,default=1)
+    edit.add_argument("--x",type=float);edit.add_argument("--y",type=float);edit.add_argument("--scale-x",type=float);edit.add_argument("--scale-y",type=float);edit.add_argument("--rotation",type=float);edit.add_argument("--overlap",type=int,default=0);edit.add_argument("--crop",type=int,nargs=4,metavar=("LEFT","TOP","RIGHT","BOTTOM"));edit.add_argument("--minimum-width",type=float,default=.4)
+    edit.add_argument("--width",type=float);edit.add_argument("--mesh-resolution",type=float);edit.add_argument("--print-smoothing",type=float);edit.add_argument("--structure",choices=("hidden_bridges","backing","bridges"));edit.add_argument("--backing-thickness",type=float);edit.add_argument("--frame-width",type=float);edit.add_argument("--frame-thickness",type=float)
+    project_export=sub.add_parser("project-export",help="export an existing .hbox project");project_export.add_argument("project",type=Path);project_export.add_argument("-o","--output",type=Path,required=True);project_export.add_argument("--dimensions",type=float,nargs=3,metavar=("WIDTH","HEIGHT","DEPTH"));project_export.add_argument("--min-feature-area",type=float,default=0);project_export.add_argument("--max-hole-area",type=float,default=0)
+    validate=sub.add_parser("project-validate",help="print JSON diagnostics for an existing .hbox project");validate.add_argument("project",type=Path);validate.add_argument("--min-feature-area",type=float,default=0);validate.add_argument("--max-hole-area",type=float,default=0)
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(prog="lightbox-cli", description="Generate and validate hybrid lightbox projects")
     sub=p.add_subparsers(dest="command",required=True)
+    add_project_commands(sub)
     one=sub.add_parser("generate",help="generate one image"); one.add_argument("image",type=Path); one.add_argument("-o","--output",type=Path,default=Path("demo_output"))
     batch=sub.add_parser("batch",help="recursively process all supported images in a folder"); batch.add_argument("input",type=Path); batch.add_argument("-o","--output",type=Path,default=Path("batch_output"))
     check=sub.add_parser("inspect",help="analyze one image without writing geometry"); check.add_argument("image",type=Path)
@@ -262,6 +388,15 @@ def main(argv=None):
         parser.add_argument("--min-feature-area",type=float,default=0.0,help="remove islands and pinholes smaller than this area in mm²; default preserves all features")
         parser.add_argument("--max-hole-area",type=float,default=0.0,help="fill enclosed holes smaller than this area in mm²; default preserves all holes")
     a=p.parse_args(argv)
+    if a.command=="project-info":
+        print(json.dumps(project_summary(Project.load(a.project)),indent=2));return 0
+    if a.command=="project-edit":
+        print(json.dumps(edit_project(a),indent=2));return 0
+    if a.command=="project-validate":
+        report=inspect(Project.load(a.project),a.min_feature_area,a.max_hole_area);print(json.dumps(report,indent=2));return 0 if report["valid"] else 2
+    if a.command=="project-export":
+        paths=export(Project.load(a.project),a.output,a.min_feature_area,a.max_hole_area,tuple(a.dimensions) if a.dimensions else None)
+        print(json.dumps({"project":str(a.project),"exports":[str(path) for path in paths]},indent=2));return 0
     if a.command=="inspect":
         project=Project.from_image(a.image,size=a.image_resolution,layer_count=a.layers); project.width_mm=a.width; project.mesh_resolution_mm=a.mesh_resolution; project.structure_mode=a.structure; project.backing_thickness_mm=a.backing_thickness; project.frame_width_mm=a.frame_width; project.frame_thickness_mm=a.frame_thickness; project.print_smoothing_mm=a.print_smoothing
         if a.ai:

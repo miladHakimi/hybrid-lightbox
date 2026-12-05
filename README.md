@@ -113,6 +113,31 @@ lightbox-cli generate image.png --print-smoothing 0.3 -o smoothed
 
 Small automatically generated masks are filtered by area. The desktop app exposes a **Min segment** threshold (100 px by default), and the CLI equivalent is `--min-segment-area PIXELS`. Set it to `0` to disable filtering.
 
+### Editing projects from the CLI
+
+The CLI can inspect, edit, validate, and export existing `.hbox` projects. Source and layer numbers are one-based:
+
+```bash
+lightbox-cli project-info project.hbox
+lightbox-cli project-edit project.hbox add-source --image alternate.png
+lightbox-cli project-edit project.hbox segment-source --source 2 --segmentation-quality accurate
+lightbox-cli project-edit project.hbox auto-assign --source 2 --depth-separation 1.5
+lightbox-cli project-edit project.hbox add-layer --source 2
+lightbox-cli project-edit project.hbox move-layer --layer 4 --other 2
+lightbox-cli project-edit project.hbox link-layer --layer 1 --state on
+lightbox-cli project-edit project.hbox set-layer --layer 2 --mode lithophane --minimum 0.4 --maximum 2.4
+lightbox-cli project-edit project.hbox transform-layer --layer 2 --x 10 --y -4 --scale-x 0.8 --scale-y 1.1 --rotation 5
+lightbox-cli project-edit project.hbox subtract-mask --layer 2 --other 1
+lightbox-cli project-edit project.hbox fill-gaps --layer 3 --overlap 1
+lightbox-cli project-edit project.hbox crop-source --source 2 --crop 20 20 700 700
+lightbox-cli project-edit project.hbox clean-masks --minimum-width 0.4
+lightbox-cli project-edit project.hbox set-project --width 150 --structure backing --frame-width 2
+lightbox-cli project-validate project.hbox
+lightbox-cli project-export project.hbox -o final --dimensions 109 144 2.65
+```
+
+Run `lightbox-cli project-edit --help` for the complete operation and option list. Project edits are written back to the supplied `.hbox` file.
+
 ## Tests
 
 ```bash
