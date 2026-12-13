@@ -9,7 +9,7 @@ from lightbox.optics import (OPTIMIZER_NOZZLE_DIAMETER_MM, thickness_map,
 from lightbox.geometry import voxel_surface, is_watertight, connected_components, write_ascii_stl, write_binary_stl, add_frame_and_bridges, add_hidden_bridges, remove_small_features, smooth_print_data
 from lightbox.cli import DEFAULT_CONNECTOR_DEPTH_MM, DEFAULT_STL_DIMENSIONS_MM, discover_images, export, generate_one, mesh_inputs, parse_points, reinforce_connectors, reinforce_frame, scale_mesh_to_dimensions
 from lightbox.ai import SAM_MODELS, LocalAI, assign_depth_layers, assign_prompted_layers, apply_ai_decomposition, filter_segments, normalize_depth, select_ai_device
-from lightbox.view import ConnectorCache, automatic_view, brush_cursor_diameter, connector_masks, connector_view_preview, floating_parts, floating_parts_preview, image_view_preview, source_image_preview, supports_drag_paint, valid_segment_indices, view_for_tool
+from lightbox.view import ConnectorCache, automatic_view, brush_cursor_diameter, connector_masks, connector_view_preview, floating_parts, floating_parts_preview, image_view_preview, paint_disk, source_image_preview, supports_drag_paint, valid_segment_indices, view_for_tool
 from lightbox.keybindings import COMMANDS, DEFAULT_BINDINGS, KeybindingStore, dispatch_keybinding
 
 
@@ -156,6 +156,16 @@ def test_brush_cursor_matches_radius_and_canvas_zoom():
     assert brush_cursor_diameter(10,500,1000)==10
     assert brush_cursor_diameter(10,1000,1000)==20
     assert brush_cursor_diameter(1,0,0)==2
+
+
+def test_paint_disk_clips_to_the_local_mask_region_and_image_edges():
+    mask=np.zeros((7,9),bool)
+    paint_disk(mask,0,0,2,True)
+    expected=np.zeros_like(mask);expected[0,0:3]=True;expected[1,0:2]=True;expected[2,0]=True
+    assert np.array_equal(mask,expected)
+    paint_disk(mask,0,0,1,False)
+    expected[0,0:2]=False;expected[1,0]=False
+    assert np.array_equal(mask,expected)
 
 
 def test_stale_segment_indices_are_removed_when_switching_images():
@@ -738,6 +748,26 @@ def test_ai_assignment_uses_adaptive_depth_planes():
     assert np.all(sum(mask.astype(np.uint8) for mask in layers)==1)
 
 
+def test_ai_depth_separation_pushes_ambiguous_objects_to_outer_layers():
+    depth=np.tile(np.linspace(.2,.8,61,dtype=np.float32),(5,1))
+    segment=np.zeros_like(depth,bool);segment[:,35:38]=True
+    normal=assign_depth_layers(depth,[segment],3)
+    separated=assign_depth_layers(depth,[segment],3,separation=2)
+    assert np.all(normal[1][segment])
+    assert np.all(separated[0][segment])
+
+
+def test_ai_depth_separation_must_be_positive_and_finite():
+    depth=np.zeros((2,2),np.float32)
+    for separation in (0,-1,np.inf,np.nan):
+        try:
+            assign_depth_layers(depth,None,3,separation)
+        except ValueError as error:
+            assert "separation" in str(error)
+        else:
+            raise AssertionError(f"Accepted invalid separation: {separation}")
+
+
 def test_ai_segment_depth_ignores_noisy_boundary():
     depth=np.full((9,9),.1,np.float32);segment=np.zeros_like(depth,bool);segment[1:8,1:8]=True
     depth[segment]=.9
@@ -982,3 +1012,27 @@ def test_outer_one_mm_is_three_mm_thick():
     assert np.all(heights[:4,:]==3) and np.all(heights[-4:,:]==3)
     assert np.all(heights[:,:4]==3) and np.all(heights[:,-4:]==3)
     assert not mask[5,5] and heights[5,5]==0
+
+
+def test_single_layer_lithophane_can_be_created_saved_and_reached_by_removing_layers(tmp_path):
+    source=tmp_path/"single.png"
+    Image.fromarray(np.full((8,10,3),100,np.uint8)).save(source)
+    p=Project.from_image(source,layer_count=1)
+    p.layers[0].mode=LayerMode.LITHOPHANE
+    assert len(p.layers)==1 and p.layers[0].mask.all()
+    path=tmp_path/"single.hbox";p.save(path)
+    loaded=Project.load(path)
+    assert len(loaded.layers)==1 and loaded.layers[0].mode==LayerMode.LITHOPHANE
+    loaded.set_layer_count(2)
+    loaded.remove_layer(1)
+    assert len(loaded.layers)==1
+    with np.testing.assert_raises_regex(ValueError,"at least 1 layer"):
+        loaded.remove_layer(0)
+    with np.testing.assert_raises_regex(ValueError,"at least 1"):
+        Project.from_image(source,layer_count=0)
+
+
+def test_single_depth_layer_covers_entire_image():
+    depth=np.array([[0,.25],[.75,1]],np.float32)
+    masks=assign_depth_layers(depth,None,1)
+    assert len(masks)==1 and masks[0].all()

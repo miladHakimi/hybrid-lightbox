@@ -107,22 +107,29 @@ def _majority_smooth(labels: np.ndarray, fixed: np.ndarray, layer_count: int) ->
 
 
 def assign_depth_layers(depth: np.ndarray, segments: Sequence[np.ndarray] | None,
-                        layer_count: int = 3) -> list[np.ndarray]:
+                        layer_count: int = 3, separation: float = 1.0) -> list[np.ndarray]:
     """Assign objects to adaptive depth planes and coherently fill uncovered areas."""
-    if layer_count < 2: raise ValueError("At least two layers are required")
+    if layer_count < 1: raise ValueError("At least one layer is required")
+    if separation <= 0 or not np.isfinite(separation):
+        raise ValueError("Depth separation must be a positive finite number")
     depth = np.asarray(depth, np.float32)
     if depth.ndim != 2: raise ValueError("Depth map must be two-dimensional")
     centers = _depth_centers(depth, layer_count)
+    # Increasing separation exaggerates near/far differences without changing
+    # the adaptive planes themselves. This pushes ambiguous objects toward the
+    # front and rear layers while 1x preserves the original assignment.
+    separated_depth = np.clip(.5 + (depth - .5) * separation, 0, 1)
     # Per-pixel adaptive fallback. It also gives every pixel a deterministic
     # answer if SAM finds nothing useful.
-    safe_depth = np.nan_to_num(depth, nan=float(np.median(centers)))
+    safe_depth = np.nan_to_num(separated_depth, nan=float(np.median(centers)))
     labels = np.argmin(np.abs(safe_depth[..., None] - centers), axis=2).astype(np.int16)
     valid = []
     for mask in segments or ():
         mask = np.asarray(mask, bool)
         if mask.shape != depth.shape or not mask.any(): continue
         estimate, spread = _segment_depth(depth, mask)
-        layer = int(np.argmin(np.abs(centers - estimate)))
+        separated_estimate = float(np.clip(.5 + (estimate - .5) * separation, 0, 1))
+        layer = int(np.argmin(np.abs(centers - separated_estimate)))
         # The signature makes all tie-breaking independent of SAM's list order.
         ys, xs = np.nonzero(mask)
         signature = (round(estimate, 7), round(spread, 7), int(mask.sum()),

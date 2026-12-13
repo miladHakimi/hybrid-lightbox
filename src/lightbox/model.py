@@ -253,7 +253,7 @@ class Project:
 
     @classmethod
     def from_image(cls, path: str | Path, size: int | None = 768, layer_count: int = 3) -> "Project":
-        if layer_count < 2: raise ValueError("Layer count must be at least 2")
+        if layer_count < 1: raise ValueError("Layer count must be at least 1")
         image = Image.open(path).convert("RGB")
         if size is not None:
             if size < 1: raise ValueError("Image resolution must be positive")
@@ -268,7 +268,7 @@ class Project:
         return cls(arr, layers, sources=[SourceImage(Path(path).name, arr)])
 
     def set_layer_count(self, count: int) -> None:
-        if count < 2: raise ValueError("Layer count must be at least 2")
+        if count < 1: raise ValueError("Layer count must be at least 1")
         if count == len(self.layers): return
         lum = luminance(self.adjusted_image())
         old = self.layers
@@ -306,7 +306,7 @@ class Project:
         return added
 
     def remove_layer(self, index: int) -> None:
-        if len(self.layers) <= 2: raise ValueError("A project must contain at least 2 layers")
+        if len(self.layers) <= 1: raise ValueError("A project must contain at least 1 layer")
         if not 0 <= index < len(self.layers): raise IndexError("Layer index is out of range")
         del self.layers[index]
         for i, layer in enumerate(self.layers): layer.name = f"Layer {i + 1}"

@@ -377,7 +377,7 @@ def main(argv=None):
         parser.add_argument("--sam-points",type=parse_points,help="object centers x,y;x,y… normalized 0–1; order maps to layers")
         parser.add_argument("--segmentation-quality",choices=("fast","base","balanced","accurate","hq"),default="accurate",help="SAM 2.1 checkpoint, or optional HQ-SAM 2 Large for finer boundaries")
         parser.add_argument("--min-segment-area",type=int,default=100,metavar="PIXELS",help="discard SAM segments smaller than this pixel area; use 0 to disable")
-        parser.add_argument("--layers",type=int,default=3,metavar="COUNT",help="physical layer count (minimum 2)")
+        parser.add_argument("--layers",type=int,default=3,metavar="COUNT",help="physical layer count (minimum 1)")
         parser.add_argument("--image-resolution",type=int,default=768,help="maximum source/AI image dimension")
         parser.add_argument("--mesh-resolution",type=float,default=.12,help="target STL sample spacing in millimetres; values below nozzle width preserve smoother curves")
         parser.add_argument("--structure",choices=("hidden_bridges","backing","bridges"),default="hidden_bridges",help="occlusion-aware bridges, solid backing, or legacy bridges")

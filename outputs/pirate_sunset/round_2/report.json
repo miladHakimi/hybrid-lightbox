@@ -1,0 +1,74 @@
+{
+  "image_pixels": [
+    384,
+    673
+  ],
+  "physical_mm": [
+    125,
+    219.07552083333334
+  ],
+  "pixel_mm": 0.3255208333333333,
+  "mesh_resolution_mm": 0.44,
+  "structure_mode": "backing",
+  "backing_thickness_mm": 0.45,
+  "frame_width_mm": 1.2,
+  "frame_thickness_mm": 3.0,
+  "print_smoothing_mm": 0.25,
+  "optimizer_nozzle_diameter_mm": 0.4,
+  "transmission": {
+    "minimum": 0.0054181525483727455,
+    "maximum": 0.3389432430267334,
+    "mean": 0.08970461040735245
+  },
+  "valid": true,
+  "layers": [
+    {
+      "index": 1,
+      "name": "Crew, shoreline and outer silhouette",
+      "mode": "silhouette",
+      "mask_pixels": 139077,
+      "removed_sparse_pixels": 0,
+      "components_before_bridging": 5,
+      "components_after_bridging": 1,
+      "structural_added_pixels": 1560,
+      "bridge_pixels_excluding_frame": 0,
+      "hidden_bridge_fraction": null,
+      "triangles": 568856,
+      "watertight": true,
+      "minimum_thickness_mm": 0.44999998807907104,
+      "maximum_thickness_mm": 3.0
+    },
+    {
+      "index": 2,
+      "name": "Thousand Sunny ship",
+      "mode": "lithophane",
+      "mask_pixels": 14743,
+      "removed_sparse_pixels": 0,
+      "components_before_bridging": 3,
+      "components_after_bridging": 1,
+      "structural_added_pixels": 1560,
+      "bridge_pixels_excluding_frame": 0,
+      "hidden_bridge_fraction": null,
+      "triangles": 568856,
+      "watertight": true,
+      "minimum_thickness_mm": 0.44999998807907104,
+      "maximum_thickness_mm": 3.0
+    },
+    {
+      "index": 3,
+      "name": "Straw hat, sky, sun and water",
+      "mode": "lithophane",
+      "mask_pixels": 258432,
+      "removed_sparse_pixels": 0,
+      "components_before_bridging": 1,
+      "components_after_bridging": 1,
+      "structural_added_pixels": 1560,
+      "bridge_pixels_excluding_frame": 0,
+      "hidden_bridge_fraction": null,
+      "triangles": 568856,
+      "watertight": true,
+      "minimum_thickness_mm": 0.5115188956260681,
+      "maximum_thickness_mm": 3.0
+    }
+  ]
+}

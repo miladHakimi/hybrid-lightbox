@@ -29,6 +29,7 @@ An offline macOS-first Phase 1 prototype for turning an image into three aligned
 - Multi-image projects with per-image cached segmentation lists. Every physical layer records its source image, source-space mask, and independent output-space X/Y, width, and height transforms.
 - Adjacent logical layers can be linked into a single physical output layer. Grey link controls keep layers separate; green links fuse the transformed masks into one STL while preserving independent editing and transforms.
 - AI object-segmentation review before layer assignment. Refine any proposed segment or physical layer with a brush, or use the magic wand to select a connected color area with adjustable sensitivity and inverse deselection.
+- Fast local color splitting from the imported image into cumulative editable layers, without downloading or running AI models. Use **Split colors into layers** for flat artwork; photographic images may still need manual cleanup or AI segmentation.
 - Thirty-step undo/redo history for brush strokes, wand selections, crops, segment application, automatic assignment, and other destructive mask edits.
 - Custom keybindings for undo/redo, selecting tools, changing canvas views, and adding or erasing selected segments. Open **Edit → Keybindings…** to assign them; undo/redo start with their standard shortcuts and changes persist across launches.
 - Replace, add, or erase an edited segment on the selected physical layer; layer masks may overlap.
@@ -62,7 +63,7 @@ For automatic Phase 2 depth and object segmentation, install the optional local-
 python -m pip install -e '.[ai]'
 ```
 
-The first AI run downloads the Apache-2.0 Depth Anything V2 Small and the selected SAM 2.1 checkpoint. **Accurate (Large)** is the default; **Base (Base+)** and Fast reduce memory and runtime. Models run locally after download; no paid API is used. In the app, click **Segment image** to see SAM's proposed objects over the source image. Select a segment to inspect it, left-drag to add pixels, and right-drag to erase. Choose **Auto-assign to layers** for depth-based layering, or select a physical layer and use **Replace**, **Add**, or **Erase** for manual assignment. Selecting a layer displays its constituent segments in color. Segment edits are included in saved `.hbox` projects.
+The first AI run downloads the Apache-2.0 Depth Anything V2 Small and the selected SAM 2.1 checkpoint. **Accurate (Large)** is the default; **Base (Base+)** and Fast reduce memory and runtime. Models run locally after download; no paid API is used. In the app, click **Segment image** to see SAM's proposed objects over the source image. Select a segment to inspect it, left-drag to add pixels, and right-drag to erase. Choose **Auto-assign to layers** for depth-based layering, or select a physical layer and use **Replace**, **Add**, or **Erase** for manual assignment. Increase **Depth separation** above 1× before auto-assignment to push near and far objects toward the outer layers; lower it to keep more objects in middle layers. Selecting a layer displays its constituent segments in color. Segment edits are included in saved `.hbox` projects.
 
 On macOS, local AI uses CPU inference by default to avoid native Metal command-buffer crashes that can abort the entire application before Python can recover. Advanced users can explicitly opt back into Apple GPU inference with `LIGHTBOX_AI_DEVICE=mps hybrid-lightbox`; `LIGHTBOX_AI_DEVICE=cpu` restores the stable default.
 
@@ -81,6 +82,8 @@ Cropping is source-local: it crops only the selected image, that image's cached 
 Choose **Transform** from the canvas tool menu to edit the selected logical layer with the mouse. Drag inside its green bounding box to move it, or drag the lower-right handle to resize its width and height. The numeric output transform controls remain synchronized for precise adjustments.
 
 Choose **Pen** to draw independent material directly on the final output canvas. Pen strokes are stored separately from the source-image mask, so source cropping and piece transforms do not move or resize them. Right-drag erases only pen strokes. Pen output participates in layer linking, structural previews, and STL export.
+
+Choose **View → Print detail** to check the selected physical layer at the project print width. Orange marks thin material and cyan marks narrow gaps. Adjust **Min print width** to change the threshold. The preview measures horizontal and vertical spans on the layer mask before export processing.
 
 The current workspace is saved automatically after edits and when the app closes, then restored on the next launch. Use **Save** to keep a portable `.hbox` copy, **Load** to reopen one, **New** to start from another image, or **File → Reset workspace** to clear the current and automatically restored state.
 

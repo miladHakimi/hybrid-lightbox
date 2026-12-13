@@ -31,6 +31,19 @@ def brush_cursor_diameter(radius, displayed_width, source_width):
     return max(2, round(radius * 2 * displayed_width / source_width))
 
 
+def paint_disk(mask, x, y, radius, value):
+    """Paint a disk while allocating work only for its clipped bounding box."""
+    height,width=mask.shape
+    radius=max(0,int(radius));x=int(x);y=int(y)
+    left=max(0,x-radius);right=min(width,x+radius+1)
+    top=max(0,y-radius);bottom=min(height,y+radius+1)
+    if left>=right or top>=bottom:return
+    yy,xx=np.ogrid[top:bottom,left:right]
+    region=(xx-x)**2+(yy-y)**2<=radius*radius
+    target=mask[top:bottom,left:right]
+    target[region]=value
+
+
 def valid_segment_indices(indices, count):
     """Discard stale UI selections after switching image-local segment caches."""
     return sorted({index for index in indices if 0 <= index < count})
@@ -143,3 +156,30 @@ def connector_view_preview(image, layer_mask, connectors):
     array[mask] = array[mask] * .25 + np.array([139, 108, 255]) * .75
     array[added] = array[added] * .15 + np.array([255, 166, 74]) * .85
     return np.clip(array, 0, 255).astype(np.uint8)
+
+
+def print_detail_preview(mask, pixel_mm, minimum_width_mm):
+    """Color short horizontal or vertical runs at the output scale."""
+    mask = np.asarray(mask, dtype=bool)
+    narrow = np.zeros_like(mask)
+    if minimum_width_mm > pixel_mm:
+        for runs, warnings in ((mask, narrow), (mask.T, narrow.T)):
+            positions = np.arange(1, runs.shape[1])[None, :]
+            changes = runs[:, 1:] != runs[:, :-1]
+            starts = np.maximum.accumulate(
+                np.pad(np.where(changes, positions, 0), ((0, 0), (1, 0))), axis=1
+            )
+            end = runs.shape[1]
+            stops = np.minimum.accumulate(
+                np.pad(np.where(changes, positions, end), ((0, 0), (0, 1)),
+                       constant_values=end)[:, ::-1], axis=1
+            )[:, ::-1]
+            bounded = (starts > 0) & (stops < end)
+            warnings |= (runs | bounded) & ((stops - starts) * pixel_mm < minimum_width_mm)
+
+    preview = np.empty((*mask.shape, 3), dtype=np.uint8)
+    preview[:] = [18, 21, 27]
+    preview[mask] = [118, 124, 145]
+    preview[narrow & mask] = [255, 163, 64]
+    preview[narrow & ~mask] = [75, 220, 255]
+    return preview

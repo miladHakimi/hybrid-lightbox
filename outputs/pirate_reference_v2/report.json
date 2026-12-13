@@ -1,0 +1,74 @@
+{
+  "image_pixels": [
+    480,
+    480
+  ],
+  "physical_mm": [
+    160,
+    160.0
+  ],
+  "pixel_mm": 0.3333333333333333,
+  "mesh_resolution_mm": 0.35,
+  "structure_mode": "hidden_bridges",
+  "backing_thickness_mm": 0.6,
+  "frame_width_mm": 1.2,
+  "frame_thickness_mm": 3.0,
+  "print_smoothing_mm": 0.28,
+  "optimizer_nozzle_diameter_mm": 0.4,
+  "transmission": {
+    "minimum": 7.30810768345691e-07,
+    "maximum": 0.5595588684082031,
+    "mean": 0.1260746866464615
+  },
+  "valid": true,
+  "layers": [
+    {
+      "index": 1,
+      "name": "Pirate silhouette",
+      "mode": "silhouette",
+      "mask_pixels": 14622,
+      "removed_sparse_pixels": 0,
+      "components_before_bridging": 1,
+      "components_after_bridging": 1,
+      "structural_added_pixels": 7472,
+      "bridge_pixels_excluding_frame": 0,
+      "hidden_bridge_fraction": null,
+      "triangles": 99220,
+      "watertight": true,
+      "minimum_thickness_mm": 2.5999999046325684,
+      "maximum_thickness_mm": 3.0
+    },
+    {
+      "index": 2,
+      "name": "Foreground grass and blackout surround",
+      "mode": "silhouette",
+      "mask_pixels": 145361,
+      "removed_sparse_pixels": 0,
+      "components_before_bridging": 4,
+      "components_after_bridging": 1,
+      "structural_added_pixels": 1916,
+      "bridge_pixels_excluding_frame": 0,
+      "hidden_bridge_fraction": null,
+      "triangles": 590548,
+      "watertight": true,
+      "minimum_thickness_mm": 2.5999999046325684,
+      "maximum_thickness_mm": 3.0
+    },
+    {
+      "index": 3,
+      "name": "Gradient emblem",
+      "mode": "lithophane",
+      "mask_pixels": 89467,
+      "removed_sparse_pixels": 0,
+      "components_before_bridging": 1,
+      "components_after_bridging": 1,
+      "structural_added_pixels": 7864,
+      "bridge_pixels_excluding_frame": 248,
+      "hidden_bridge_fraction": 1.0,
+      "triangles": 402624,
+      "watertight": true,
+      "minimum_thickness_mm": 1.3435709476470947,
+      "maximum_thickness_mm": 3.0
+    }
+  ]
+}

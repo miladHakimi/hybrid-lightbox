@@ -29,6 +29,28 @@ def test_main_window_has_no_pin_object_to_layer_feature():
     assert {"pin_button", "pinning", "ai_points"}.isdisjoint(attributes)
 
 
+def test_main_window_has_no_structure_validation_feature():
+    source = (Path(__file__).parents[1] / "src/lightbox/app.py").read_text()
+    tree = ast.parse(source)
+    main_window = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "MainWindow"
+    )
+    method_names = {
+        node.name for node in main_window.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    attributes = {
+        node.attr for node in ast.walk(main_window)
+        if isinstance(node, ast.Attribute)
+    }
+
+    assert "Validate structure" not in source
+    assert "Structural validation" not in source
+    assert "run_validate" not in method_names
+    assert "validate" not in attributes
+
+
 def test_layer_settings_ui_has_apply_all_checkbox_and_layer_title():
     source = (Path(__file__).parents[1] / "src/lightbox/app.py").read_text()
     assert "▸  LAYER SETTINGS" in source
@@ -49,6 +71,16 @@ def test_brush_and_pen_size_control_updates_canvas_cursor_circle():
     assert "self.tool_mode in ('brush', 'pen')" in ast.unparse(canvas_methods["_apply_tool_cursor"])
     assert "self.tool_box.currentText() in ('Brush', 'Pen')" in ast.unparse(tool_value_changed)
     assert "self.canvas.set_brush_radius(value)" in ast.unparse(tool_value_changed)
+
+
+def test_brush_defers_layer_previews_until_the_stroke_finishes():
+    source = (Path(__file__).parents[1] / "src/lightbox/app.py").read_text()
+    tree = ast.parse(source)
+    main_window = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "MainWindow")
+    methods = {node.name: ast.unparse(node) for node in main_window.body if isinstance(node, ast.FunctionDef)}
+    assert "_update_layer_previews" not in methods["paint_mask"]
+    assert "self._update_layer_previews()" in methods["finish_brush_edit"]
+    assert "self.canvas.edit_finished.connect(self.finish_brush_edit)" in source
 
 
 def test_add_layer_action_allows_choosing_any_other_layer():
@@ -91,6 +123,20 @@ def test_floating_parts_button_opens_diagnostic_layer_view():
     assert 'self.view_box.setCurrentText("Floating parts")' in implementation
     assert 'elif self.view=="Floating parts"' in source
     assert "floating_parts_preview(self.project.output_mask(layer_index))" in source
+
+
+def test_backlit_preview_excludes_the_current_segment_highlight():
+    source=(Path(__file__).parents[1]/"src/lightbox/app.py").read_text()
+    tree=ast.parse(source)
+    main_window=next(node for node in tree.body if isinstance(node,ast.ClassDef) and node.name=="MainWindow")
+    refresh=next(node for node in main_window.body if isinstance(node,ast.FunctionDef) and node.name=="refresh")
+    conditions=[ast.unparse(node.test) for node in ast.walk(refresh) if isinstance(node,ast.If)]
+
+    assert any(
+        "self.view != 'Backlit preview'" in condition
+        and "self.hovered_segment" in condition
+        for condition in conditions
+    )
 
 
 def test_main_image_and_illustration_share_a_resizable_horizontal_splitter():

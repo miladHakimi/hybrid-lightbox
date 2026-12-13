@@ -1,0 +1,74 @@
+{
+  "image_pixels": [
+    384,
+    673
+  ],
+  "physical_mm": [
+    125,
+    219.07552083333334
+  ],
+  "pixel_mm": 0.3255208333333333,
+  "mesh_resolution_mm": 0.39,
+  "structure_mode": "hidden_bridges",
+  "backing_thickness_mm": 0.6,
+  "frame_width_mm": 1.2,
+  "frame_thickness_mm": 3.0,
+  "print_smoothing_mm": 0.3,
+  "optimizer_nozzle_diameter_mm": 0.4,
+  "transmission": {
+    "minimum": 3.6653567804023623e-05,
+    "maximum": 0.7027927041053772,
+    "mean": 0.17477929592132568
+  },
+  "valid": false,
+  "layers": [
+    {
+      "index": 1,
+      "name": "Crew, shoreline and outer silhouette",
+      "mode": "silhouette",
+      "mask_pixels": 136497,
+      "removed_sparse_pixels": 0,
+      "components_before_bridging": 4,
+      "components_after_bridging": 1,
+      "structural_added_pixels": 3384,
+      "bridge_pixels_excluding_frame": 742,
+      "hidden_bridge_fraction": 0.0,
+      "triangles": 564700,
+      "watertight": true,
+      "minimum_thickness_mm": 1.600000023841858,
+      "maximum_thickness_mm": 3.0
+    },
+    {
+      "index": 2,
+      "name": "Thousand Sunny ship",
+      "mode": "lithophane",
+      "mask_pixels": 15824,
+      "removed_sparse_pixels": 0,
+      "components_before_bridging": 3,
+      "components_after_bridging": 3,
+      "structural_added_pixels": 9583,
+      "bridge_pixels_excluding_frame": 1212,
+      "hidden_bridge_fraction": 0.3259075907590759,
+      "triangles": 113104,
+      "watertight": false,
+      "minimum_thickness_mm": 0.6683440208435059,
+      "maximum_thickness_mm": 3.0
+    },
+    {
+      "index": 3,
+      "name": "Straw hat, sky, sun and water",
+      "mode": "lithophane",
+      "mask_pixels": 258432,
+      "removed_sparse_pixels": 0,
+      "components_before_bridging": 1,
+      "components_after_bridging": 1,
+      "structural_added_pixels": 2110,
+      "bridge_pixels_excluding_frame": 0,
+      "hidden_bridge_fraction": null,
+      "triangles": 1037956,
+      "watertight": true,
+      "minimum_thickness_mm": 0.5186666250228882,
+      "maximum_thickness_mm": 3.0
+    }
+  ]
+}

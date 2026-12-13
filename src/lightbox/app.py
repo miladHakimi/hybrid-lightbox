@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QInputDialog
 from .cli import DEFAULT_STL_DIMENSIONS_MM, export
 from .model import LayerMode, Project, magic_wand_region
 from .optics import OPTIMIZER_NOZZLE_DIAMETER_MM, optimize_rear_openings, preview_u8
-from .view import ConnectorCache, automatic_view, brush_cursor_diameter, connector_view_preview, floating_parts_preview, image_view_preview, mask_outline, source_image_preview, supports_drag_paint, valid_segment_indices, view_for_tool
+from .view import ConnectorCache, automatic_view, brush_cursor_diameter, connector_view_preview, floating_parts_preview, image_view_preview, mask_outline, paint_disk, print_detail_preview, source_image_preview, supports_drag_paint, valid_segment_indices, view_for_tool
 from .keybindings import COMMANDS, DEFAULT_BINDINGS, KeybindingStore, dispatch_keybinding
 
 COLORS = ["#ff6b6b", "#f6bd60", "#59c3c3", "#7aa2ff", "#c77dff"]
@@ -178,6 +178,7 @@ class LayerList(QListWidget):
 class Canvas(QLabel):
     painted=Signal(int,int,bool)
     edit_started=Signal()
+    edit_finished=Signal()
     hovered=Signal(int,int); hover_left=Signal()
     segment_requested=Signal(int,int,str)
     segment_picker_requested=Signal(int,int,object)
@@ -283,7 +284,8 @@ class Canvas(QLabel):
             self.setCursor(QCursor(pm,extent//2,extent//2));return
         self.setCursor(Qt.PointingHandCursor if self.tool_mode=="wand" else (Qt.OpenHandCursor if self.tool_mode=="transform" else Qt.ArrowCursor))
     def set_transform_bounds(self,bounds):
-        self.transform_bounds=bounds;self._rescale()
+        self.transform_bounds=bounds
+        if self.tool_mode=="transform":self._rescale()
     def _transform_rect(self):
         if self.transform_bounds is None:return QRect()
         x,y,w,h=self.transform_bounds
@@ -350,8 +352,11 @@ class Canvas(QLabel):
             if self.press_position is not None:
                 position=self._position(e);self.press_position=None
                 if position:self.edit_started.emit();self.painted.emit(int(position[0]*10000),int(position[1]*10000),False)
+                self.edit_finished.emit()
                 e.accept();return
-            if self.brush_dragging:self.brush_dragging=False;e.accept();return
+            if self.brush_dragging:self.brush_dragging=False;self.edit_finished.emit();e.accept();return
+        if e.button()==Qt.RightButton and supports_drag_paint(self.tool_mode):
+            self.edit_finished.emit();e.accept();return
         super().mouseReleaseEvent(e)
     def leaveEvent(self,e):self.hover_left.emit();super().leaveEvent(e)
     def _position(self,e):
@@ -473,20 +478,22 @@ class MainWindow(QMainWindow):
         ll.addWidget(QLabel("SOURCE IMAGES",objectName="heading"));self.source_images=QListWidget();self.source_images.setMaximumHeight(132);self.source_images.currentRowChanged.connect(self.select_source_image);ll.addWidget(self.source_images);source_actions=QHBoxLayout();self.add_source_button=QPushButton("＋ Add image");self.add_source_button.clicked.connect(self.add_source_image);self.remove_source_button=QPushButton("− Remove");self.remove_source_button.clicked.connect(self.remove_source_image);source_actions.addWidget(self.add_source_button);source_actions.addWidget(self.remove_source_button);ll.addLayout(source_actions)
         self.segments=SegmentList(); self.segments.setSelectionMode(QAbstractItemView.ExtendedSelection); self.segments.setIconSize(QSize(18,18)); self.segments.currentRowChanged.connect(self.select_segment); self.segments.itemSelectionChanged.connect(self.segment_selection_changed); self.segments.remove_requested.connect(self.remove_segment);self.segments.row_hovered.connect(self.hover_segment_index);self.segments.hover_left.connect(self.clear_hover); segments_layout.addWidget(self.segments,1)
         segment_actions=QHBoxLayout(); self.replace_segment=QPushButton("Replace"); self.add_segment=QPushButton("Add"); self.subtract_segment=QPushButton("Erase"); self.replace_segment.clicked.connect(lambda:self.apply_segment("replace")); self.add_segment.clicked.connect(lambda:self.apply_segment("add")); self.subtract_segment.clicked.connect(lambda:self.apply_segment("erase")); segment_actions.addWidget(self.replace_segment); segment_actions.addWidget(self.add_segment); segment_actions.addWidget(self.subtract_segment); segments_layout.addLayout(segment_actions);self.segments_content.hide();ll.addWidget(self.segments_content,1)
-        width_filter=QHBoxLayout();width_filter.addWidget(QLabel("Min print width",objectName="muted"));self.minimum_print_width=self.spin(0,10,.4," mm");self.minimum_print_width.setToolTip("Remove regions narrower than this physical width from every layer and segment mask");width_filter.addWidget(self.minimum_print_width,1);ll.addLayout(width_filter);self.remove_thin_button=QPushButton("Clean all masks");self.remove_thin_button.setToolTip("Apply the minimum print width to every physical layer and generated segment mask");self.remove_thin_button.clicked.connect(self.remove_thin_all_masks);ll.addWidget(self.remove_thin_button)
+        width_filter=QHBoxLayout();width_filter.addWidget(QLabel("Min print width",objectName="muted"));self.minimum_print_width=self.spin(0,10,.4," mm");self.minimum_print_width.setToolTip("Remove regions narrower than this physical width from every layer and segment mask");self.minimum_print_width.valueChanged.connect(lambda: self.refresh() if self.view == "Print detail" else None);width_filter.addWidget(self.minimum_print_width,1);ll.addLayout(width_filter);self.remove_thin_button=QPushButton("Clean all masks");self.remove_thin_button.setToolTip("Apply the minimum print width to every physical layer and generated segment mask");self.remove_thin_button.clicked.connect(self.remove_thin_all_masks);ll.addWidget(self.remove_thin_button)
         self.ai_quality=QComboBox(); self.ai_quality.addItems(["Accurate (Large)","Base (Base+)","Fast (Tiny)"]); ll.addWidget(self.ai_quality)
         segment_filter=QHBoxLayout(); segment_filter.addWidget(QLabel("Min segment",objectName="muted")); self.minimum_segment_area=QSpinBox(); self.minimum_segment_area.setRange(0,10_000_000); self.minimum_segment_area.setValue(100); self.minimum_segment_area.setSuffix(" px"); self.minimum_segment_area.setSpecialValueText("Disabled"); self.minimum_segment_area.setToolTip("Discard generated segments smaller than this pixel area; set to 0 to disable"); segment_filter.addWidget(self.minimum_segment_area,1); ll.addLayout(segment_filter)
         self.ai_button=QPushButton("◉  Segment image",objectName="primary"); self.ai_button.clicked.connect(self.run_ai); ll.addWidget(self.ai_button)
+        depth_separation=QHBoxLayout(); depth_separation.addWidget(QLabel("Depth separation",objectName="muted")); self.depth_separation=QDoubleSpinBox(); self.depth_separation.setRange(.25,4); self.depth_separation.setSingleStep(.25); self.depth_separation.setDecimals(2); self.depth_separation.setValue(1); self.depth_separation.setSuffix("×"); self.depth_separation.setToolTip("Higher values push near and far objects toward more widely separated layers"); depth_separation.addWidget(self.depth_separation,1); ll.addLayout(depth_separation)
         self.auto_layer_button=QPushButton("✦  Auto-assign to layers"); self.auto_layer_button.clicked.connect(self.auto_assign_layers); ll.addWidget(self.auto_layer_button)
-        self.optimize=QPushButton("✦  Optimize light paths"); self.optimize.setToolTip(f"Uses a fixed {OPTIMIZER_NOZZLE_DIAMETER_MM:g} mm nozzle diameter"); self.optimize.clicked.connect(self.run_optimize); self.add_connectors_button=QPushButton("＋  Add connectors");self.add_connectors_button.setToolTip("Generate and visualize the structural connectors that will be included during export");self.add_connectors_button.clicked.connect(self.add_connectors); self.validate=QPushButton("✓  Validate structure",objectName="ghost"); self.validate.clicked.connect(self.run_validate); ll.addWidget(self.optimize);ll.addWidget(self.add_connectors_button); ll.addWidget(self.validate)
+        self.fast_layer_button=QPushButton("✦  Split colors into layers"); self.fast_layer_button.setToolTip("Fast local color splitting; no AI model download required"); self.fast_layer_button.clicked.connect(self.split_colors_into_layers); ll.addWidget(self.fast_layer_button)
+        self.optimize=QPushButton("✦  Optimize light paths"); self.optimize.setToolTip(f"Uses a fixed {OPTIMIZER_NOZZLE_DIAMETER_MM:g} mm nozzle diameter"); self.optimize.clicked.connect(self.run_optimize); self.add_connectors_button=QPushButton("＋  Add connectors");self.add_connectors_button.setToolTip("Generate and visualize the structural connectors that will be included during export");self.add_connectors_button.clicked.connect(self.add_connectors); ll.addWidget(self.optimize);ll.addWidget(self.add_connectors_button)
         stage=QFrame(objectName="stage"); sl=QVBoxLayout(stage); sl.setContentsMargins(12,12,12,12); sl.setSpacing(10)
         main_view=QWidget();main_view_layout=QVBoxLayout(main_view);main_view_layout.setContentsMargins(0,0,0,0);main_view_layout.setSpacing(5);sh=QHBoxLayout();self.stage_title=QLabel("Canvas",objectName="heading");self.stage_meta=QLabel("No image loaded",objectName="muted");sh.addWidget(self.stage_title);sh.addStretch();sh.addWidget(self.stage_meta);main_view_layout.addLayout(sh)
-        self.canvas_stack=QStackedWidget(); self.canvas=Canvas(); self.canvas.edit_started.connect(self.begin_brush_history);self.canvas.painted.connect(self.paint_mask); self.canvas.wand_requested.connect(self.apply_wand);self.canvas.transform_dragged.connect(self.mouse_transform_layer); self.canvas.hovered.connect(self.hover_segment); self.canvas.hover_left.connect(self.clear_hover); self.canvas.segment_requested.connect(self.select_segment_at);self.canvas.segment_picker_requested.connect(self.show_segment_picker); self.canvas.crop_requested.connect(self.apply_crop); empty=QWidget(); el=QVBoxLayout(empty); el.setAlignment(Qt.AlignCenter)
+        self.canvas_stack=QStackedWidget(); self.canvas=Canvas(); self.canvas.edit_started.connect(self.begin_brush_history);self.canvas.edit_finished.connect(self.finish_brush_edit);self.canvas.painted.connect(self.paint_mask); self.canvas.wand_requested.connect(self.apply_wand);self.canvas.transform_dragged.connect(self.mouse_transform_layer); self.canvas.hovered.connect(self.hover_segment); self.canvas.hover_left.connect(self.clear_hover); self.canvas.segment_requested.connect(self.select_segment_at);self.canvas.segment_picker_requested.connect(self.show_segment_picker); self.canvas.crop_requested.connect(self.apply_crop); empty=QWidget(); el=QVBoxLayout(empty); el.setAlignment(Qt.AlignCenter)
         icon=QLabel("◫"); icon.setAlignment(Qt.AlignCenter); icon.setStyleSheet("font-size:54px;color:#6551c8;"); title=QLabel("Start with an image",objectName="emptyTitle"); title.setAlignment(Qt.AlignCenter); copy=QLabel("Import a JPEG, PNG, or WebP to create three editable layers.",objectName="emptyCopy"); copy.setAlignment(Qt.AlignCenter)
         choose=QPushButton("Choose image…",objectName="primary"); choose.clicked.connect(self.open_image); choose.setFixedWidth(150); el.addStretch(); el.addWidget(icon); el.addWidget(title); el.addWidget(copy); el.addSpacing(8); el.addWidget(choose,0,Qt.AlignCenter); el.addStretch(); self.canvas_stack.addWidget(empty); self.canvas_stack.addWidget(self.canvas);main_view_layout.addWidget(self.canvas_stack,1)
         illustration=QWidget();illustration.setMinimumWidth(220);illustration_layout=QVBoxLayout(illustration);illustration_layout.setContentsMargins(0,0,0,0);illustration_layout.setSpacing(5);illustration_layout.addWidget(QLabel("ILLUSTRATION",objectName="heading"));self.illustration=PreviewLabel();self.illustration.setMinimumSize(210,135);self.illustration.setStyleSheet("background:#0c0e12;border:1px solid #303642;border-radius:8px;");illustration_layout.addWidget(self.illustration,1)
         self.preview_splitter=QSplitter(Qt.Horizontal);self.preview_splitter.setObjectName("previewSplitter");self.preview_splitter.setChildrenCollapsible(False);self.preview_splitter.setHandleWidth(8);self.preview_splitter.addWidget(main_view);self.preview_splitter.addWidget(illustration);self.preview_splitter.setStretchFactor(0,3);self.preview_splitter.setStretchFactor(1,1);self.preview_splitter.setSizes([720,240]);sl.addWidget(self.preview_splitter,1)
-        tools=QFrame(objectName="toolstrip"); tr=QHBoxLayout(tools); tr.setContentsMargins(8,6,8,6); self.view_box=QComboBox(); self.view_box.addItems(["Image","Segmentations","Selected segment","Layer segments","Connector view","Depth map","Selected mask","Floating parts","Backlit preview"]); self.view_box.currentTextChanged.connect(self.set_view); self.tool_box=QComboBox();self.tool_box.addItems(["Brush","Magic wand","Transform","Pen"]);self.tool_box.currentIndexChanged.connect(self.tool_changed);self.brush=QSlider(Qt.Horizontal); self.brush.setRange(1,30); self.brush.setValue(5); self.brush.setFixedWidth(120); self.brush.setToolTip("Brush radius in pixels"); self.brush_value=QLabel("5 px",objectName="muted"); self.brush_value.setMinimumWidth(48); self.brush.valueChanged.connect(self.tool_value_changed);self.wand_inverse=QCheckBox("Inverse (deselect)");self.wand_inverse.toggled.connect(self.inverse_changed);self.wand_inverse.hide()
+        tools=QFrame(objectName="toolstrip"); tr=QHBoxLayout(tools); tr.setContentsMargins(8,6,8,6); self.view_box=QComboBox(); self.view_box.addItems(["Image","Segmentations","Selected segment","Layer segments","Connector view","Depth map","Selected mask","Floating parts","Print detail","Backlit preview"]); self.view_box.currentTextChanged.connect(self.set_view); self.tool_box=QComboBox();self.tool_box.addItems(["Brush","Magic wand","Transform","Pen"]);self.tool_box.currentIndexChanged.connect(self.tool_changed);self.brush=QSlider(Qt.Horizontal); self.brush.setRange(1,30); self.brush.setValue(5); self.brush.setFixedWidth(120); self.brush.setToolTip("Brush radius in pixels"); self.brush_value=QLabel("5 px",objectName="muted"); self.brush_value.setMinimumWidth(48); self.brush.valueChanged.connect(self.tool_value_changed);self.wand_inverse=QCheckBox("Inverse (deselect)");self.wand_inverse.toggled.connect(self.inverse_changed);self.wand_inverse.hide()
         self.crop_button=QPushButton("Crop");self.crop_button.clicked.connect(self.begin_crop);self.subtract_button=QPushButton("Subtract");self.subtract_button.setToolTip("Subtract another layer's mask from the current layer");self.subtract_button.clicked.connect(self.subtract_layer);self.add_layer_button=QPushButton("Add layer…");self.add_layer_button.setToolTip("Choose a layer whose mask will be added to the current layer");self.add_layer_button.clicked.connect(self.add_selected_layer);self.fill_gaps_button=QPushButton("Fill gaps");self.fill_gaps_button.setToolTip("Cover every image pixel not already covered by previous layers, with an optional overlap margin");self.fill_gaps_button.clicked.connect(self.fill_gaps)
         self.tool_hint=QLabel("Drag to paint  ·  Right-drag to erase",objectName="muted");tr.addWidget(QLabel("View",objectName="muted")); tr.addWidget(self.view_box);tr.addWidget(self.crop_button); tr.addSpacing(10);tr.addWidget(self.tool_box); tr.addWidget(self.brush); tr.addWidget(self.brush_value);tr.addWidget(self.subtract_button);tr.addWidget(self.add_layer_button);tr.addWidget(self.fill_gaps_button);tr.addWidget(self.wand_inverse); tr.addStretch(); tr.addWidget(self.tool_hint); sl.addWidget(tools)
         layer_dock=QFrame(objectName="layerDock");layer_dock_layout=QHBoxLayout(layer_dock);layer_dock_layout.setContentsMargins(10,8,10,8);layer_dock_layout.setSpacing(12);layer_browser=QWidget();layer_browser_layout=QVBoxLayout(layer_browser);layer_browser_layout.setContentsMargins(0,0,0,0);layer_browser_layout.setSpacing(5);layer_header=QHBoxLayout();self.layer_heading=QLabel("LAYERS",objectName="heading");layer_header.addWidget(self.layer_heading);layer_header.addStretch();self.floating_parts_button=QPushButton("Highlight floating parts",objectName="ghost");self.floating_parts_button.setToolTip("Highlight every disconnected piece outside the largest body of the selected layer");self.floating_parts_button.clicked.connect(self.highlight_floating_parts);layer_header.addWidget(self.floating_parts_button);self.full_mask_button=QPushButton("Full mask",objectName="ghost");self.full_mask_button.setToolTip("Select the entire image in the current layer");self.full_mask_button.clicked.connect(self.full_mask);layer_header.addWidget(self.full_mask_button);self.clear_layer_button=QPushButton("Clear selected layer",objectName="ghost");self.clear_layer_button.clicked.connect(self.clear_layer);layer_header.addWidget(self.clear_layer_button);layer_browser_layout.addLayout(layer_header)
@@ -542,7 +549,7 @@ class MainWindow(QMainWindow):
         self.segments_content.setVisible(expanded)
         self.segments_toggle.setText(("▾" if expanded else "▸")+"  SEGMENTS")
     def _set_enabled(self,enabled):
-        for w in (self.save_btn,self.export_btn,self.layers,self.source_images,self.add_source_button,self.remove_source_button,self.segments,self.floating_parts_button,self.full_mask_button,self.clear_layer_button,self.ai_quality,self.minimum_segment_area,self.minimum_print_width,self.ai_button,self.auto_layer_button,self.optimize,self.add_connectors_button,self.validate,self.view_box,self.crop_button,self.tool_box,self.brush,self.subtract_button,self.add_layer_button,self.fill_gaps_button,self.wand_inverse,self.mode,self.min_t,self.max_t,self.mu,self.gamma,self.apply_settings_to_all,self.transform_x,self.transform_y,self.transform_scale_x,self.transform_scale_y,self.transform_rotation,self.width_mm,self.mesh_res,self.print_smoothing,self.structure,self.backing,self.frame_width,self.frame_thickness): w.setEnabled(enabled)
+        for w in (self.save_btn,self.export_btn,self.layers,self.source_images,self.add_source_button,self.remove_source_button,self.segments,self.floating_parts_button,self.full_mask_button,self.clear_layer_button,self.ai_quality,self.minimum_segment_area,self.minimum_print_width,self.ai_button,self.depth_separation,self.auto_layer_button,self.fast_layer_button,self.optimize,self.add_connectors_button,self.view_box,self.crop_button,self.tool_box,self.brush,self.subtract_button,self.add_layer_button,self.fill_gaps_button,self.wand_inverse,self.mode,self.min_t,self.max_t,self.mu,self.gamma,self.apply_settings_to_all,self.transform_x,self.transform_y,self.transform_scale_x,self.transform_scale_y,self.transform_rotation,self.width_mm,self.mesh_res,self.print_smoothing,self.structure,self.backing,self.frame_width,self.frame_thickness): w.setEnabled(enabled)
         if enabled and self.project:self.remove_source_button.setEnabled(len(self.project.sources)>1)
         self._update_segment_actions()
         self._update_history_actions()
@@ -613,8 +620,8 @@ class MainWindow(QMainWindow):
         self.set_project(self.project,False);self.layers.setCurrentRow(new_index);self.statusBar().showMessage(f"Added blank Layer {new_index+1}");self._schedule_session_save()
     def remove_layer(self,index):
         if not self.project:return
-        if len(self.project.layers)<=2:
-            self.statusBar().showMessage("A project must keep at least two layers");return
+        if len(self.project.layers)<=1:
+            self.statusBar().showMessage("A project must keep at least one layer");return
         self.record_history();removed=self.project.layers[index].name;self.project.remove_layer(index)
         next_index=min(index,len(self.project.layers)-1);self.set_project(self.project,False);self.layers.setCurrentRow(next_index);self.statusBar().showMessage(f"Removed {removed}");self._schedule_session_save()
     def move_layer(self,source,destination):
@@ -706,6 +713,8 @@ class MainWindow(QMainWindow):
         if self.project is None or index is None:return
         layer=self.project.layers[index];layer.offset_x=self.transform_x.value();layer.offset_y=self.transform_y.value();layer.scale_x=self.transform_scale_x.value();layer.scale_y=self.transform_scale_y.value();layer.rotation_degrees=self.transform_rotation.value();self.connector_cache.invalidate();self._update_layer_previews();self.refresh();self._schedule_session_save()
     def mouse_transform_layer(self,mode,dx,dy):
+        if self.view == "Print detail":
+            return
         index=self.current_layer_index()
         if self.project is None or index is None:return
         layer=self.project.layers[index];height,width=self.project.image.shape[:2]
@@ -926,9 +935,18 @@ class MainWindow(QMainWindow):
         if not self.project or self.project.depth_map is None or not self.project.segment_masks:return
         self.record_history()
         from .ai import assign_depth_layers, apply_ai_decomposition
-        masks=assign_depth_layers(self.project.depth_map,self.project.segment_masks,len(self.project.layers))
+        separation=self.depth_separation.value()
+        masks=assign_depth_layers(self.project.depth_map,self.project.segment_masks,len(self.project.layers),separation)
         apply_ai_decomposition(self.project,self.project.depth_map,masks);self.connector_cache.invalidate();self._update_layer_previews();self.view_box.setCurrentText("Layer segments");self.refresh()
-        self.statusBar().showMessage("Segments automatically assigned to layers by relative depth");self._schedule_session_save()
+        self.statusBar().showMessage(f"Segments assigned by relative depth · {separation:g}× separation");self._schedule_session_save()
+    def split_colors_into_layers(self):
+        if not self.project:return
+        from .fast_layers import split_color_layers
+        self.record_history()
+        masks=split_color_layers(self.project.image,len(self.project.layers))
+        for layer,mask in zip(self.project.layers,masks):layer.mask=mask
+        self.connector_cache.invalidate();self._update_layer_previews();self.view_box.setCurrentText("Layer segments");self.refresh()
+        self.statusBar().showMessage("Colors split into layers locally");self._schedule_session_save()
     def _update_layer_previews(self):
         if not self.project:return
         count=len(self.project.layers);current=max(0,self.layers.currentRow());self.layer_heading.setText(f"LAYERS ({current+1}/{count})")
@@ -976,6 +994,13 @@ class MainWindow(QMainWindow):
             if self.project.depth_map is None: array=np.zeros(self.project.image.shape[:2],np.uint8);title="Depth map — run Auto Layers with AI"
             else: array=np.clip(self.project.depth_map*255,0,255).astype(np.uint8);title="AI relative depth — brighter is nearer"
         elif self.view=="Backlit preview":array=preview_u8(self.project);title="Simulated backlight"
+        elif self.view=="Print detail":
+            if layer_index is None:
+                return
+            group = next(group for group in self.project.physical_layer_groups() if layer_index in group)
+            width = self.minimum_print_width.value()
+            array = print_detail_preview(self.project.physical_mask(group), self.project.pixel_mm, width)
+            title = f"Below {width:g} mm · Orange = thin material · Cyan = narrow gaps"
         elif self.view=="Floating parts":
             if layer_index is None:return
             array,detached=floating_parts_preview(self.project.output_mask(layer_index))
@@ -985,7 +1010,8 @@ class MainWindow(QMainWindow):
         else:
             if layer_index is None:return
             i=layer_index;mask=self.project.output_mask(i);array=np.zeros((*mask.shape,3),np.uint8);array[:]=[18,21,27];array[mask]=[139,108,255];title=f"{self.project.layers[i].name} output mask"
-        if 0<=self.hovered_segment<len(self.project.segment_masks):
+        if (self.view != "Backlit preview" and self.view != "Print detail"
+                and 0 <= self.hovered_segment < len(self.project.segment_masks)):
             mask=self.project.segment_masks[self.hovered_segment]
             array=np.asarray(array)
             if array.ndim==2:array=np.repeat(array[...,None],3,axis=2)
@@ -994,12 +1020,14 @@ class MainWindow(QMainWindow):
             title=f"Segment {self.hovered_segment+1} highlighted"
         h,w=self.project.image.shape[:2]
         bounds=None
-        if layer_index is not None:
+        if layer_index is not None and self.canvas.tool_mode=="transform":
             ys,xs=np.where(self.project.output_mask(layer_index))
             if len(xs):bounds=(xs.min()/w,ys.min()/h,(xs.max()-xs.min()+1)/w,(ys.max()-ys.min()+1)/h)
         self.canvas.set_transform_bounds(bounds);self.stage_title.setText(title);self.stage_meta.setText(f"{w} × {h} px  ·  {self.project.width_mm:.0f} × {self.project.height_mm:.0f} mm");self.canvas.set_source_pixmap(array_pixmap(array))
     def resizeEvent(self,event):super().resizeEvent(event);self.refresh()
     def paint_mask(self,xi,yi,erase):
+        if self.view == "Print detail":
+            return
         if not self.project:return
         h,w=self.project.image.shape[:2];x=min(int(xi/10000*w),w-1);y=min(int(yi/10000*h),h-1)
         if self.tool_box.currentText()=="Pen":
@@ -1007,24 +1035,29 @@ class MainWindow(QMainWindow):
             if layer_index is None:return
             layer=self.project.layers[layer_index]
             if layer.output_additions is None:layer.output_additions=np.zeros((h,w),bool)
-            r=self.brush.value();yy,xx=np.ogrid[:h,:w];disk=(xx-x)**2+(yy-y)**2<=r*r;layer.output_additions[disk]=not erase
-            self.connector_cache.invalidate();self._update_layer_previews();self.refresh();self._schedule_session_save();return
+            paint_disk(layer.output_additions,x,y,self.brush.value(),not erase)
+            self.connector_cache.invalidate();self.refresh();self._schedule_session_save();return
         if self.view in ("Segmentations","Layer segments"):
             layer_mask=self.project.layers[max(0,self.layers.currentRow())].mask if self.view=="Layer segments" else None
             hits=[(int(mask.sum()),i) for i,mask in enumerate(self.project.segment_masks) if mask[y,x] and (layer_mask is None or layer_mask[y,x])]
             if hits:self.segments.setCurrentRow(min(hits)[1])
             else:self.statusBar().showMessage("No segment at that point — choose one from the segment list")
             return
-        r=self.brush.value();yy,xx=np.ogrid[:h,:w];disk=(xx-x)**2+(yy-y)**2<=r*r
         if self.view=="Selected segment" and self.segments.currentRow()>=0:
-            mask=self.project.segment_masks[self.segments.currentRow()];mask[disk]=not erase
+            mask=self.project.segment_masks[self.segments.currentRow()];paint_disk(mask,x,y,self.brush.value(),not erase)
             self.segments.currentItem().setText(f"Segment {self.segments.currentRow()+1}  ·  {int(mask.sum()):,} px")
         else:
             layer_index=self.current_layer_index()
             if layer_index is None:return
-            self.project.prepare_layer_for_source(layer_index,self.project.active_source_index);self.project.layers[layer_index].mask[disk]=not erase;self.connector_cache.invalidate();self._update_layer_previews()
+            self.project.prepare_layer_for_source(layer_index,self.project.active_source_index);paint_disk(self.project.layers[layer_index].mask,x,y,self.brush.value(),not erase);self.connector_cache.invalidate()
         self.refresh();self._schedule_session_save()
+
+    def finish_brush_edit(self):
+        """Defer expensive thumbnails and the composite preview until mouse-up."""
+        if self.project:self._update_layer_previews()
     def apply_wand(self,xi,yi,inverse):
+        if self.view == "Print detail":
+            return
         if not self.project:return
         h,w=self.project.image.shape[:2];x=min(int(xi/10000*w),w-1);y=min(int(yi/10000*h),h-1)
         region=magic_wand_region(self.project.adjusted_image(),x,y,self.brush.value());self.record_history()
@@ -1051,11 +1084,6 @@ class MainWindow(QMainWindow):
         if not segments:QMessageBox.information(self,"No segments found","No object segments passed the current quality thresholds. Try another quality setting or use the existing layer-mask brush tools.")
     def _ai_failed(self,message):
         self.ai_button.setEnabled(True);self.ai_button.setText("◉  Segment image");QMessageBox.critical(self,"Local AI unavailable",message);self.statusBar().showMessage("AI segmentation failed; manual editing is still available")
-    def run_validate(self):
-        if not self.project:return
-        from .geometry import connected_components
-        messages=[f"{layer.name}: {len(connected_components(self.project.output_mask(i)))} connected component(s)" for i,layer in enumerate(self.project.layers)];QMessageBox.information(self,"Structural validation","\n".join(messages)+"\n\nExport adds a perimeter and bridges islands. Non-watertight meshes can still be exported.")
-
     def record_history(self):
         if not self.project:return
         self.undo_stack.append(copy.deepcopy(self.project))
