@@ -115,6 +115,20 @@ def floating_parts(mask):
     return result
 
 
+def remove_floating_parts(project, layer_index):
+    """Remove detached pixels from a layer's output mask and return their count."""
+    detached = floating_parts(project.output_mask(layer_index))
+    count = int(detached.sum())
+    if count:
+        layer = project.layers[layer_index]
+        if layer.output_subtractions is None:
+            layer.output_subtractions = np.zeros_like(detached)
+        layer.output_subtractions |= detached
+        if layer.output_additions is not None:
+            layer.output_additions[detached] = False
+    return count
+
+
 def floating_parts_preview(mask):
     """Render a layer mask with detached components in warning colors."""
     source = np.asarray(mask, bool)

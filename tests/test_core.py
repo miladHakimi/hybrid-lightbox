@@ -9,7 +9,24 @@ from lightbox.optics import (OPTIMIZER_NOZZLE_DIAMETER_MM, thickness_map,
 from lightbox.geometry import voxel_surface, is_watertight, connected_components, write_ascii_stl, write_binary_stl, add_frame_and_bridges, add_hidden_bridges, remove_small_features, smooth_print_data
 from lightbox.cli import DEFAULT_CONNECTOR_DEPTH_MM, DEFAULT_STL_DIMENSIONS_MM, discover_images, export, generate_one, mesh_inputs, parse_points, reinforce_connectors, reinforce_frame, scale_mesh_to_dimensions
 from lightbox.ai import SAM_MODELS, LocalAI, assign_depth_layers, assign_prompted_layers, apply_ai_decomposition, filter_segments, normalize_depth, select_ai_device
-from lightbox.view import ConnectorCache, automatic_view, brush_cursor_diameter, connector_masks, connector_view_preview, floating_parts, floating_parts_preview, image_view_preview, paint_disk, source_image_preview, supports_drag_paint, valid_segment_indices, view_for_tool
+from lightbox.view import ConnectorCache, automatic_view, brush_cursor_diameter, connector_masks, connector_view_preview, floating_parts, floating_parts_preview, image_view_preview, paint_disk, remove_floating_parts, source_image_preview, supports_drag_paint, valid_segment_indices, view_for_tool
+
+
+def test_remove_floating_parts_keeps_main_body_and_removes_output_additions():
+    image=np.zeros((12,12,3),np.uint8)
+    mask=np.zeros((12,12),bool)
+    mask[2:6,2:6]=True
+    mask[9,9]=True
+    project=Project(image,[Layer("Test",mask)])
+    project.layers[0].output_additions=np.zeros_like(mask)
+    project.layers[0].output_additions[10,10]=True
+    assert remove_floating_parts(project,0)==2
+    output=project.output_mask(0)
+    assert output.sum()==16
+    assert output[2:6,2:6].all()
+    assert not output[9,9] and not output[10,10]
+    assert not project.layers[0].output_additions.any()
+    assert remove_floating_parts(project,0)==0
 from lightbox.keybindings import COMMANDS, DEFAULT_BINDINGS, KeybindingStore, dispatch_keybinding
 
 

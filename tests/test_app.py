@@ -125,6 +125,57 @@ def test_floating_parts_button_opens_diagnostic_layer_view():
     assert "floating_parts_preview(self.project.output_mask(layer_index))" in source
 
 
+def test_delete_floating_parts_button_removes_only_detached_output_and_is_undoable():
+    pytest.importorskip("PySide6")
+    script = textwrap.dedent("""
+        import os
+        import numpy as np
+        from PySide6.QtWidgets import QApplication
+        from lightbox.app import MainWindow
+        from lightbox.model import Project, Layer
+
+        app=QApplication([])
+        MainWindow._restore_session=lambda self:None
+        window=MainWindow()
+        window.show()
+        mask=np.zeros((12,12),bool)
+        mask[2:6,2:6]=True
+        mask[9,9]=True
+        window.set_project(Project(np.zeros((12,12,3),np.uint8),[Layer("Test",mask)]))
+        app.processEvents()
+        assert not window.delete_floating_parts_button.isVisible()
+        window.view_box.setCurrentText("Floating parts")
+        app.processEvents()
+        assert window.delete_floating_parts_button.isVisible()
+        window.delete_floating_parts_button.click()
+        assert window.project.output_mask(0).sum()==16
+        assert window.project.output_mask(0)[2:6,2:6].all()
+        assert not window.project.output_mask(0)[9,9]
+        assert len(window.undo_stack)==1
+        window.view_box.setCurrentText("Image")
+        app.processEvents()
+        assert not window.delete_floating_parts_button.isVisible()
+        os._exit(0)
+    """)
+    result=subprocess.run([sys.executable,"-c",script],env={**os.environ,"QT_QPA_PLATFORM":"offscreen"})
+    assert result.returncode==0
+
+
+def test_delete_floating_parts_control_is_wired_to_the_floating_view():
+    source=(Path(__file__).parents[1]/"src/lightbox/app.py").read_text()
+    tree=ast.parse(source)
+    main_window=next(node for node in tree.body if isinstance(node,ast.ClassDef) and node.name=="MainWindow")
+    methods={node.name:ast.unparse(node) for node in main_window.body if isinstance(node,ast.FunctionDef)}
+    assert 'QPushButton("Delete floating parts")' in source
+    assert "self.delete_floating_parts_button.clicked.connect(self.delete_floating_parts)" in source
+    assert "layer_header.addWidget(self.delete_floating_parts_button)" in source
+    assert "tr.addWidget(self.delete_floating_parts_button)" not in source
+    assert "self.floating_parts_button.setVisible(view != 'Floating parts')" in methods["set_view"]
+    assert "self.delete_floating_parts_button.setVisible(view == 'Floating parts')" in methods["set_view"]
+    assert "self.record_history()" in methods["delete_floating_parts"]
+    assert "remove_floating_parts(self.project, layer_index)" in methods["delete_floating_parts"]
+
+
 def test_backlit_preview_excludes_the_current_segment_highlight():
     source=(Path(__file__).parents[1]/"src/lightbox/app.py").read_text()
     tree=ast.parse(source)
