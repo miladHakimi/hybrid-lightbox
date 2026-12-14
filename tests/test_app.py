@@ -172,3 +172,30 @@ def test_main_image_and_illustration_share_a_resizable_horizontal_splitter():
     environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     result = subprocess.run([sys.executable, "-c", script], env=environment)
     assert result.returncode == 0
+
+
+def test_canvas_ratio_and_image_scale_controls_work_offscreen():
+    script = textwrap.dedent('''
+        import os
+        import numpy as np
+        from PySide6.QtWidgets import QApplication, QMessageBox, QInputDialog
+        from lightbox.app import MainWindow
+        from lightbox.model import Project, Layer
+        app=QApplication([])
+        MainWindow._restore_session=lambda self:None
+        window=MainWindow()
+        image=np.zeros((6,8,3),dtype=np.uint8)
+        image[2:4,3:5]=255
+        window.set_project(Project(image,[Layer("Test",np.ones((6,8),bool))]))
+        QMessageBox.question=lambda *args,**kwargs:QMessageBox.Yes
+        window.aspect_box.setCurrentIndex(1)
+        assert window.project.image.shape==(8,8,3)
+        QInputDialog.getDouble=lambda *args,**kwargs:(50,True)
+        window.scale_image_button.click()
+        assert window.project.image.shape==(8,8,3)
+        assert window.project.layers[0].mask.sum()<64
+        assert window.fit_image_button.isEnabled()
+        os._exit(0)
+    ''')
+    result=subprocess.run([sys.executable,'-c',script],env={**os.environ,'QT_QPA_PLATFORM':'offscreen'})
+    assert result.returncode==0

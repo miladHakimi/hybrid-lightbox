@@ -423,6 +423,51 @@ class Project:
                                          (height, width), nearest=True)
         self._load_active_source()
 
+    def resize_canvas(self, width: int, height: int, scale_content: bool) -> None:
+        """Change the shared canvas, optionally stretching all source assets and masks."""
+        if width < 2 or height < 2:
+            raise ValueError("Canvas dimensions must be at least 2 × 2 pixels")
+        self._store_active_source()
+        old_h, old_w = self.image.shape[:2]
+        def resize(array, nearest=False):
+            if array is None:return None
+            image = Image.fromarray(array.astype(np.uint8) * 255 if array.dtype == bool else array)
+            if scale_content:
+                image = image.resize((width, height), Image.Resampling.NEAREST if nearest else Image.Resampling.LANCZOS)
+            else:
+                output = Image.new(image.mode, (width, height))
+                output.paste(image, ((width-old_w)//2, (height-old_h)//2))
+                image = output
+            result = np.asarray(image)
+            return result > 127 if array.dtype == bool else result.astype(array.dtype)
+        for source in self.sources:
+            source.image = resize(source.image)
+            source.segment_masks = [resize(mask, True) for mask in source.segment_masks]
+            source.depth_map = resize(source.depth_map)
+        for layer in self.layers:
+            layer.mask = resize(layer.mask, True)
+            layer.output_additions = resize(layer.output_additions, True)
+            layer.output_subtractions = resize(layer.output_subtractions, True)
+            if scale_content:
+                layer.offset_x *= width / old_w
+                layer.offset_y *= height / old_h
+        self._load_active_source()
+
+    def scale_active_image(self, factor: float, offset_x: float = 0, offset_y: float = 0) -> None:
+        """Scale the active image and its image-local masks around canvas center."""
+        if not .05 <= factor <= 10:
+            raise ValueError("Image scale must be between 0.05 and 10")
+        self._store_active_source()
+        source = self.active_source
+        source.image = transform_array(source.image, offset_x, offset_y, factor)
+        source.segment_masks = [transform_array(mask.astype(np.uint8)*255, offset_x, offset_y, factor, nearest=True)>127 for mask in source.segment_masks]
+        if source.depth_map is not None:
+            source.depth_map = transform_array(source.depth_map, offset_x, offset_y, factor)
+        for layer in self.layers:
+            if layer.source_index == self.active_source_index:
+                layer.mask = transform_array(layer.mask.astype(np.uint8)*255, offset_x, offset_y, factor, nearest=True)>127
+        self._load_active_source()
+
     @property
     def height_mm(self) -> float:
         h, w = self.image.shape[:2]

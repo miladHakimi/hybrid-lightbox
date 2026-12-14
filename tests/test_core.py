@@ -1036,3 +1036,28 @@ def test_single_depth_layer_covers_entire_image():
     depth=np.array([[0,.25],[.75,1]],np.float32)
     masks=assign_depth_layers(depth,None,1)
     assert len(masks)==1 and masks[0].all()
+
+
+def test_canvas_resize_scales_every_source_and_mask():
+    p=project();p.layers[0].mask[:]=False;p.layers[0].mask[1,1]=True
+    p.resize_canvas(8,6,True)
+    assert p.image.shape==(6,8,3)
+    assert p.layers[0].mask.shape==(6,8)
+    assert p.layers[0].mask.sum()==4
+    assert p.layers[0].output_additions.shape==(6,8)
+
+
+def test_canvas_resize_without_scaling_centers_existing_content():
+    p=project();p.image[:]=0;p.image[1,1]=255
+    p.resize_canvas(8,7,False)
+    assert p.image.shape==(7,8,3)
+    assert np.all(p.image[3,3]==255)
+    assert np.all(p.image[0,0]==0)
+
+
+def test_scale_active_image_keeps_layer_mask_aligned():
+    p=project();p.image[:]=0;p.image[1,1]=255;p.layers[0].mask[:]=False;p.layers[0].mask[1,1]=True
+    p.scale_active_image(2)
+    assert p.image.shape==(3,4,3)
+    assert p.layers[0].mask.shape==(3,4)
+    assert p.layers[0].mask.any()
