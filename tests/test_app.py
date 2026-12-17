@@ -223,19 +223,43 @@ def test_workspace_layout_preview_switching_and_zoom():
         mask = np.ones((20, 30), bool)
         window.set_project(Project(np.zeros((20, 30, 3), np.uint8),
                                    [Layer("Front", mask), Layer("Rear", mask.copy())]))
-        window.compare_button.click()
         app.processEvents()
+        assert window.compare_button.isChecked()
         assert window.illustration.isVisible()
+        assert window.stage_title.isVisible()
+        window.view_buttons["Selected mask"].click()
+        window.project.segment_masks = [mask.copy()]
+        window.layers.setCurrentRow(1)
+        assert window.view == "Selected mask"
+        assert window.stage_title.text() == "Rear  /  Layer 2"
+        window.layers.setCurrentRow(0)
+        def center_color():
+            return window.illustration.source_pixmap.toImage().pixelColor(15, 10).name()
+        from lightbox.app import LAYER_PREVIEW_COLORS
+        assert center_color() == LAYER_PREVIEW_COLORS[0]
+        window.paint_mask(5000, 5000, True)
+        window.autosave_timer.stop()
+        window.finish_brush_edit()
+        assert center_color() == LAYER_PREVIEW_COLORS[1]
+        window.project.segment_masks = []
         before = splitter.sizes()
         splitter.setSizes([before[0] // 2, before[1] + before[0] // 2])
         app.processEvents()
         after = splitter.sizes()
         assert after[0] < before[0]
         assert after[1] > before[1]
+        assert window.stage_title.geometry().bottom() < window.compare_button.geometry().top()
         window.compare_button.click()
         app.processEvents()
         assert not window.illustration.isVisible()
         assert window.layer_settings_content.isVisible()
+        assert not window.ai_quality.isVisible()
+        window.segments_toggle.click()
+        app.processEvents()
+        assert window.ai_quality.isVisible()
+        assert window.segments_content.layout().itemAt(0).widget() is window.ai_quality
+        window.segments_toggle.click()
+        assert not window.ai_quality.isVisible()
         assert not window.source_images.item(0).icon().isNull()
         layers = window.layers
         first, second = [layers.visualItemRect(layers.item(i)) for i in range(2)]
@@ -290,3 +314,72 @@ def test_canvas_ratio_and_image_scale_controls_work_offscreen():
     ''')
     result=subprocess.run([sys.executable,'-c',script],env={**os.environ,'QT_QPA_PLATFORM':'offscreen'})
     assert result.returncode==0
+
+
+def test_brush_patches_match_full_render_without_rebuilding_canvas():
+    pytest.importorskip("PySide6")
+    script = textwrap.dedent("""
+        import os
+        import numpy as np
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from lightbox.app import MainWindow
+        from lightbox.model import Project, Layer
+
+        app = QApplication([])
+        MainWindow._restore_session = lambda self: None
+        window = MainWindow()
+        window._schedule_session_save = lambda: None
+        rng = np.random.default_rng(43)
+        image = rng.integers(0, 256, (64, 75, 3), dtype=np.uint8)
+        layer = Layer("Test", rng.random(image.shape[:2]) > .5)
+        layer.output_additions = rng.random(layer.mask.shape) > .9
+        layer.output_subtractions = rng.random(layer.mask.shape) > .9
+        window.set_project(Project(image, [layer]))
+        window.show()
+        app.processEvents()
+        for view in ("Image", "Selected mask"):
+            window.view_box.setCurrentText(view)
+            window.refresh()
+            grid_key = window.canvas._grid.cacheKey()
+            for x, y, erase in [(0, 0, True), (9999, 9999, False),
+                                (5000, 5000, True), (5300, 4800, False)]:
+                with patch.object(window, "refresh", side_effect=AssertionError("full refresh")):
+                    window.paint_mask(x, y, erase)
+                partial = window.canvas.source_pixmap.toImage()
+                window.refresh()
+                assert partial == window.canvas.source_pixmap.toImage()
+                assert window.canvas._grid.cacheKey() == grid_key
+        layer.output_additions.fill(False)
+        layer.output_subtractions.fill(False)
+        window.brush.setValue(2)
+        for dx, dy, sx, sy, angle in [(17, -8, 1, 1, 0), (-8, 6, 2, .7, 0),
+                                      (6, 4, .75, 1.5, 37), (0, 0, 1, 1, 90)]:
+            layer.mask.fill(False)
+            layer.offset_x, layer.offset_y = dx, dy
+            layer.scale_x, layer.scale_y = sx, sy
+            layer.rotation_degrees = angle
+            window.refresh()
+            for erase in (False, True):
+                with patch.object(window, "refresh", side_effect=AssertionError("full refresh")):
+                    window.paint_mask(6000, 5000, erase)
+                output = window.project.output_mask(0)
+                assert bool(output[32, 45]) == (not erase)
+                if dx == 17:
+                    assert bool(layer.mask[40, 28]) == (not erase)
+                    assert not layer.mask[32, 45]
+                partial = window.canvas.source_pixmap.toImage()
+                window.refresh()
+                assert partial == window.canvas.source_pixmap.toImage()
+        window.tool_box.setCurrentText("Transform")
+        window.tool_box.setCurrentText("Brush")
+        assert window.view == "Selected mask"
+        layer.offset_x = 30
+        layer.rotation_degrees = 0
+        window.refresh()
+        window.paint_mask(100, 5000, False)
+        assert not layer.mask.any()
+        os._exit(0)
+    """)
+    subprocess.run([sys.executable, "-c", script], check=True,
+                   env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
