@@ -8,6 +8,12 @@ import textwrap
 import pytest
 
 
+def test_main_window_has_no_light_path_optimizer():
+    source = (Path(__file__).parents[1] / "src/lightbox/app.py").read_text()
+    assert "optimize light paths" not in source.lower()
+    assert "optimize_rear_openings" not in source
+
+
 def test_main_window_has_no_pin_object_to_layer_feature():
     source = (Path(__file__).parents[1] / "src/lightbox/app.py").read_text()
     tree = ast.parse(source)
@@ -53,7 +59,7 @@ def test_main_window_has_no_structure_validation_feature():
 
 def test_layer_settings_ui_has_apply_all_checkbox_and_layer_title():
     source = (Path(__file__).parents[1] / "src/lightbox/app.py").read_text()
-    assert "▸  LAYER SETTINGS" in source
+    assert "▸  Layer settings" in source
     assert 'QCheckBox("Apply settings to all layers")' in source
     assert "self.apply_settings_to_all.setChecked(True)" in source
     assert "ALL LAYER SETTINGS" not in source
@@ -168,7 +174,7 @@ def test_delete_floating_parts_control_is_wired_to_the_floating_view():
     methods={node.name:ast.unparse(node) for node in main_window.body if isinstance(node,ast.FunctionDef)}
     assert 'QPushButton("Delete floating parts")' in source
     assert "self.delete_floating_parts_button.clicked.connect(self.delete_floating_parts)" in source
-    assert "layer_header.addWidget(self.delete_floating_parts_button)" in source
+    assert "layer_browser_layout.addWidget(self.delete_floating_parts_button)" in source
     assert "tr.addWidget(self.delete_floating_parts_button)" not in source
     assert "self.floating_parts_button.setVisible(view != 'Floating parts')" in methods["set_view"]
     assert "self.delete_floating_parts_button.setVisible(view == 'Floating parts')" in methods["set_view"]
@@ -190,7 +196,7 @@ def test_backlit_preview_excludes_the_current_segment_highlight():
     )
 
 
-def test_main_image_and_illustration_share_a_resizable_horizontal_splitter():
+def test_workspace_layout_preview_switching_and_zoom():
     pytest.importorskip("PySide6")
     script = textwrap.dedent(
         """
@@ -211,12 +217,46 @@ def test_main_image_and_illustration_share_a_resizable_horizontal_splitter():
         assert splitter.widget(0).isAncestorOf(window.canvas_stack)
         assert splitter.widget(1).isAncestorOf(window.illustration)
         assert not splitter.childrenCollapsible()
+        assert not window.illustration.isVisible()
+        import numpy as np
+        from lightbox.model import Project, Layer
+        mask = np.ones((20, 30), bool)
+        window.set_project(Project(np.zeros((20, 30, 3), np.uint8),
+                                   [Layer("Front", mask), Layer("Rear", mask.copy())]))
+        window.compare_button.click()
+        app.processEvents()
+        assert window.illustration.isVisible()
         before = splitter.sizes()
         splitter.setSizes([before[0] // 2, before[1] + before[0] // 2])
         app.processEvents()
         after = splitter.sizes()
         assert after[0] < before[0]
         assert after[1] > before[1]
+        window.compare_button.click()
+        app.processEvents()
+        assert not window.illustration.isVisible()
+        assert window.layer_settings_content.isVisible()
+        assert not window.source_images.item(0).icon().isNull()
+        layers = window.layers
+        first, second = [layers.visualItemRect(layers.item(i)) for i in range(2)]
+        assert first.bottom() < second.top()
+        assert layers._insertion_at(second.topLeft()) == 1
+        assert layers._insertion_at(second.bottomLeft()) == 2
+        assert window.source_images.mapToGlobal(window.source_images.rect().center()).x() < window.canvas.mapToGlobal(window.canvas.rect().center()).x() < layers.mapToGlobal(layers.rect().center()).x()
+        for name, button in window.view_buttons.items():
+            button.click()
+            assert window.view == name and button.isChecked()
+        window.view_box.setCurrentText("Print detail")
+        assert not any(button.isChecked() for button in window.view_buttons.values())
+        from PySide6.QtWidgets import QPushButton
+        controls = {b.accessibleName(): b for b in window.zoom_tools.findChildren(QPushButton)}
+        controls["Zoom in"].click()
+        assert window.canvas.zoom_target == 1.25
+        controls["Zoom out"].click()
+        assert window.canvas.zoom_target == 1
+        controls["Zoom in"].click()
+        window.zoom_reset.click()
+        assert window.canvas.zoom_target == 1
         os._exit(0)
         """
     )

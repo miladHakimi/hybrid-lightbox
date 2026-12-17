@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QAbstractItemView, QComboBox, QDial
 from PySide6.QtWidgets import QInputDialog
 from .cli import DEFAULT_STL_DIMENSIONS_MM, export
 from .model import LayerMode, Project, magic_wand_region
-from .optics import OPTIMIZER_NOZZLE_DIAMETER_MM, optimize_rear_openings, preview_u8
+from .optics import preview_u8
 from .view import ConnectorCache, automatic_view, brush_cursor_diameter, connector_view_preview, floating_parts, floating_parts_preview, image_view_preview, mask_outline, paint_disk, print_detail_preview, remove_floating_parts, source_image_preview, supports_drag_paint, valid_segment_indices, view_for_tool
 from .keybindings import COMMANDS, DEFAULT_BINDINGS, KeybindingStore, dispatch_keybinding
 
@@ -21,42 +21,51 @@ LAYER_PREVIEW_COLORS = ["#17151f", "#3f2e68", "#563d87", "#6c50a3", "#8669bb"]
 STYLE = """
 QMainWindow, QWidget#root { background:#111318; color:#e9edf5; }
 QWidget { font-family:-apple-system, BlinkMacSystemFont, "Inter", sans-serif; font-size:13px; color:#d8dee9; }
-QFrame#topbar { background:#171a21; border-bottom:1px solid #292e39; }
-QFrame#sidebar, QFrame#inspector { background:#171a21; border:1px solid #292e39; border-radius:14px; }
-QScrollArea#sidebarScroll, QScrollArea#sidebarScroll > QWidget > QWidget { background:transparent; border:none; }
-QFrame#stage { background:#0c0e12; border:1px solid #292e39; border-radius:16px; }
-QFrame#toolstrip { background:#171a21; border:1px solid #303642; border-radius:10px; }
+QFrame#topbar { background:#1b1b21; border-bottom:1px solid #292e39; }
+QFrame#sidebar, QFrame#inspector { background:#1b1b21; border-right:1px solid #34343c; }
+QScrollArea#sidebarScroll, QWidget#sourcesContent { background:transparent; border:none; }
+QFrame#stage { background:#101015; border:none; }
+QFrame#toolstrip { background:#1b1b21; border:1px solid #303642; border-radius:10px; }
+QPushButton#viewTab { background:transparent; border:none; padding:7px 10px; color:#dedde6; border-radius:6px; }
+QPushButton#viewTab:hover, QPushButton#ghost:hover { background:#34343e; }
+QPushButton#viewTab:checked { background:#b49afa; color:#191525; }
+QPushButton:disabled { color:#797885; }
+QScrollBar:vertical { width:8px; background:#1b1b21; }
+QScrollBar::handle:vertical { background:#494952; min-height:28px; border-radius:4px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
 QLabel#brand { font-size:19px; font-weight:700; color:white; }
 QLabel#eyebrow { color:#7d8799; font-size:11px; font-weight:700; }
 QLabel#heading { color:#f5f7fb; font-size:15px; font-weight:700; }
-QLabel#muted { color:#8e98aa; }
+QLabel#muted { color:#a6a6b5; }
 QLabel#emptyTitle { color:white; font-size:21px; font-weight:700; }
 QLabel#emptyCopy { color:#8993a5; font-size:14px; }
-QPushButton { background:#252a35; color:#eef2f8; border:1px solid #363d4a; border-radius:8px; padding:8px 12px; font-weight:600; }
+QPushButton { background:#292930; color:#eef2f8; border:1px solid #363d4a; border-radius:8px; padding:6px 9px; font-weight:600; }
 QPushButton:hover { background:#303745; border-color:#485162; }
-QPushButton#primary { background:#7c5cff; border-color:#8d72ff; color:white; }
+QPushButton#primary { background:#b59aff; border-color:#c2adff; color:#171323; }
 QPushButton#primary:hover { background:#8b6cff; }
 QPushButton#ghost { background:transparent; border-color:#303642; color:#aeb7c6; }
 QSlider::groove:horizontal { height:5px; background:#303642; border-radius:2px; }
-QSlider::sub-page:horizontal { background:#7c5cff; border-radius:2px; }
+QSlider::sub-page:horizontal { background:#b59aff; border-radius:2px; }
 QSlider::handle:horizontal { width:15px; margin:-5px 0; background:#e9edf5; border:1px solid #8d72ff; border-radius:7px; }
 QListWidget { background:transparent; border:none; outline:none; padding:2px; }
 QListWidget::item { background:#1e222b; border:1px solid #2d333f; border-radius:9px; padding:10px; margin:3px 0; }
-QListWidget::item:hover { background:#252a35; }
-QListWidget::item:selected { background:#302a4c; border-color:#745bf2; color:white; }
-QFrame#layerDock { background:#171a21; border:1px solid #303642; border-radius:10px; }
+QListWidget::item:hover { background:#292930; }
+QListWidget::item:selected { background:#302a4c; border-color:#a184ef; color:white; }
+QFrame#layerDock { background:#1b1b21; border-left:1px solid #34343c; }
 QSplitter#previewSplitter::handle { background:#303642; border-radius:3px; margin:2px; }
-QSplitter#previewSplitter::handle:hover { background:#745bf2; }
+QSplitter#previewSplitter::handle:hover { background:#a184ef; }
 QListWidget#layerStrip { background:transparent; border:none; padding:2px; }
-QListWidget#layerStrip::item { margin:3px; padding:5px; }
-QComboBox, QDoubleSpinBox, QSpinBox { background:#20242d; color:#ecf0f7; border:1px solid #343b48; border-radius:7px; padding:7px 9px; min-height:18px; }
+QListWidget#layerStrip::item { margin:3px 0; padding:5px 30px 5px 6px; }
+QComboBox, QDoubleSpinBox, QSpinBox { background:#20242d; color:#ecf0f7; border:1px solid #343b48; border-radius:7px; padding:5px 7px; min-height:18px; }
 QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover { border-color:#566175; }
 QComboBox::drop-down { border:none; width:22px; }
-QComboBox QAbstractItemView { background:#20242d; color:white; selection-background-color:#745bf2; border:1px solid #3b4351; }
+QComboBox QAbstractItemView { background:#20242d; color:white; selection-background-color:#a184ef; border:1px solid #3b4351; }
+QMenuBar { background:#1b1b21; color:#dedde6; }
+QMenuBar::item:selected { background:#34343e; }
 QMenu { background:#20242d; color:#eef2f8; border:1px solid #3b4351; border-radius:8px; padding:5px; }
 QMenu::item { padding:8px 24px 8px 10px; border-radius:5px; }
-QMenu::item:selected { background:#745bf2; color:white; }
-QMenu::item:disabled { color:#8e98aa; font-weight:600; }
+QMenu::item:selected { background:#a184ef; color:white; }
+QMenu::item:disabled { color:#a6a6b5; font-weight:600; }
 QMenu::separator { height:1px; background:#343b48; margin:4px 7px; }
 QStatusBar { background:#111318; color:#7f899b; border-top:1px solid #232833; }
 """
@@ -107,8 +116,8 @@ class LayerItemDelegate(QStyledItemDelegate):
         painter.setBrush(QColor("#303642"));painter.setPen(QPen(QColor("#aeb7c6"),1));painter.drawEllipse(circle)
         painter.setPen(QPen(QColor("#eef2f8"),1.5));center=circle.center();painter.drawLine(center.x()-3,center.y()-3,center.x()+3,center.y()+3);painter.drawLine(center.x()+3,center.y()-3,center.x()-3,center.y()+3);painter.restore()
         if index.data(Qt.UserRole+2):
-            linked=bool(index.data(Qt.UserRole+1));color=QColor("#48d17f" if linked else "#687284");cy=option.rect.center().y();cx=option.rect.right()-11
-            painter.save();painter.setRenderHint(QPainter.Antialiasing);painter.setPen(QPen(color,2.5));painter.setBrush(QColor("#171a21"));painter.drawEllipse(QPoint(cx-4,cy),5,5);painter.drawEllipse(QPoint(cx+4,cy),5,5);painter.drawLine(cx-2,cy,cx+2,cy);painter.restore()
+            linked=bool(index.data(Qt.UserRole+1));color=QColor("#48d17f" if linked else "#687284");cy=option.rect.bottom()-12;cx=option.rect.right()-16
+            painter.save();painter.setRenderHint(QPainter.Antialiasing);painter.setPen(QPen(color,2.5));painter.setBrush(QColor("#1b1b21"));painter.drawEllipse(QPoint(cx-4,cy),5,5);painter.drawEllipse(QPoint(cx+4,cy),5,5);painter.drawLine(cx-2,cy,cx+2,cy);painter.restore()
 
 class LayerList(QListWidget):
     add_requested=Signal();remove_requested=Signal(int);move_requested=Signal(int,int);link_toggled=Signal(int)
@@ -120,7 +129,7 @@ class LayerList(QListWidget):
             self.add_requested.emit();event.accept();return
         if item:
             rect=self.visualItemRect(item);remove_rect=QRect(rect.right()-29,rect.top()+3,26,26)
-            link_rect=QRect(rect.right()-16,rect.center().y()-16,32,32)
+            link_rect=QRect(rect.right()-30,rect.bottom()-26,28,26)
             if item.data(Qt.UserRole+2) and link_rect.contains(event.position().toPoint()):
                 self.link_toggled.emit(self.row(item));event.accept();return
             if remove_rect.contains(event.position().toPoint()):
@@ -150,20 +159,20 @@ class LayerList(QListWidget):
         return self.count()-int(self.count()>0 and self.item(self.count()-1).data(Qt.UserRole)=="add")
     def _insertion_at(self,position):
         for row in range(self._layer_count()):
-            if position.x()<self.visualItemRect(self.item(row)).center().x():return row
+            if position.y()<self.visualItemRect(self.item(row)).center().y():return row
         return self._layer_count()
     def paintEvent(self,event):
         super().paintEvent(event)
         if self.drop_insertion is None or not self._layer_count():return
         insertion=self.drop_insertion
-        if insertion==0:x=self.visualItemRect(self.item(0)).left()-3
-        elif insertion==self._layer_count():x=self.visualItemRect(self.item(insertion-1)).right()+3
+        if insertion == self._layer_count():
+            y = self.visualItemRect(self.item(insertion-1)).bottom()
         else:
-            before=self.visualItemRect(self.item(insertion-1));after=self.visualItemRect(self.item(insertion))
-            x=(before.right()+after.left())//2
-        first=self.visualItemRect(self.item(0));last=self.visualItemRect(self.item(self._layer_count()-1))
+            y = self.visualItemRect(self.item(insertion)).top()
         painter=QPainter(self.viewport());painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(QPen(QColor("#9b82ff"),4,Qt.SolidLine,Qt.RoundCap));painter.drawLine(x,first.top()+8,x,last.bottom()-8);painter.end()
+        painter.setPen(QPen(QColor("#b39aff"), 3))
+        painter.drawLine(6, y, self.viewport().width()-6, y)
+        painter.end()
     def dropEvent(self,event):
         if event.source() is not self or self.dragged_row is None:
             event.ignore();return
@@ -184,9 +193,10 @@ class Canvas(QLabel):
     segment_picker_requested=Signal(int,int,object)
     wand_requested=Signal(int,int,bool)
     crop_requested=Signal(int,int,int,int)
+    zoom_changed = Signal(int)
     transform_dragged=Signal(str,float,float)
     def __init__(self):
-        super().__init__(); self.crop_mode=False;self.tool_mode="brush";self.wand_inverse=False;self.crop_start=None;self.rubber_band=QRubberBand(QRubberBand.Rectangle,self);self.setAlignment(Qt.AlignCenter); self.setMinimumSize(460,300); self.setMouseTracking(True); self.setStyleSheet("background:#0c0e12;border-radius:14px;");self.setToolTip("Pinch to zoom · Double-click to reset zoom · Long-press to choose overlapping segments")
+        super().__init__(); self.crop_mode=False;self.tool_mode="brush";self.wand_inverse=False;self.crop_start=None;self.rubber_band=QRubberBand(QRubberBand.Rectangle,self);self.setAlignment(Qt.AlignCenter); self.setMinimumSize(200,240); self.setMouseTracking(True); self.setStyleSheet("background:#101015;border-radius:14px;");self.setToolTip("Pinch to zoom · Double-click to reset zoom · Long-press to choose overlapping segments")
         # Ignore the pixmap's size hint so a growing image cannot make the
         # surrounding layout repeatedly resize the canvas during a pinch.
         self.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored)
@@ -211,9 +221,14 @@ class Canvas(QLabel):
         left=round((self.width()-scaled.width())/2+self.pan_offset.x());top=round((self.height()-scaled.height())/2+self.pan_offset.y())
         self.image_rect=QRect(left,top,scaled.width(),scaled.height())
         viewport=QPixmap(self.size());viewport.fill(Qt.transparent)
-        painter=QPainter(viewport);painter.drawPixmap(self.image_rect.topLeft(),scaled);painter.end()
+        painter=QPainter(viewport)
+        painter.setPen(QColor("#30303b"))
+        for y in range(8,self.height(),20):
+            painter.drawPoints([QPoint(x,y) for x in range(8,self.width(),20)])
+        painter.drawPixmap(self.image_rect.topLeft(),scaled);painter.end()
         if self.tool_mode=="transform" and self.transform_bounds is not None:
             bounds=self._transform_rect();rotation_handle=self._rotation_handle(bounds);painter=QPainter(viewport);painter.setRenderHint(QPainter.Antialiasing);painter.setPen(QPen(QColor("#48d17f"),2,Qt.DashLine));painter.setBrush(Qt.NoBrush);painter.drawRect(bounds);painter.setPen(QPen(QColor("#48d17f"),2));painter.drawLine(bounds.center().x(),bounds.top(),rotation_handle.center().x(),rotation_handle.center().y());painter.setBrush(QColor("#f5f7fb"));painter.drawRect(QRect(bounds.right()-6,bounds.bottom()-6,12,12));painter.drawEllipse(rotation_handle);painter.end()
+        self.zoom_changed.emit(round(100*self.zoom_factor))
         super().setPixmap(viewport)
         self._apply_tool_cursor()
     def resizeEvent(self,event):
@@ -465,53 +480,154 @@ class MainWindow(QMainWindow):
         super().__init__(); self.project=None; self.project_path=None; self.view="Image";self.pre_transform_view="Image"; self.connector_cache=ConnectorCache(); self.hovered_segment=-1;self.undo_stack=[];self.redo_stack=[];self.history_limit=30; self.setWindowTitle("LumaLayer — Hybrid Lightbox Designer")
         session_dir=Path(QStandardPaths.writableLocation(QStandardPaths.AppDataLocation));self.session_path=session_dir/"last-session.hbox";self.keybinding_store=KeybindingStore(session_dir/"keybindings.json");self.keybindings={**DEFAULT_BINDINGS,**self.keybinding_store.load()};self.keybinding_shortcuts=[]
         self.autosave_timer=QTimer(self);self.autosave_timer.setSingleShot(True);self.autosave_timer.setInterval(500);self.autosave_timer.timeout.connect(self._save_session)
-        self.resize(1280,800); self.setMinimumSize(980,650); self.setStyleSheet(STYLE); self._build_ui(); self._build_menu();self._apply_keybindings(); self._set_enabled(False);self._restore_session()
+        self.resize(1440,900); self.setMinimumSize(980,650); self.setStyleSheet(STYLE); self._build_ui(); self._build_menu();self._apply_keybindings(); self._set_enabled(False);self._restore_session()
     def _build_ui(self):
         root=QWidget(objectName="root"); outer=QVBoxLayout(root); outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
-        top=QFrame(objectName="topbar"); top.setFixedHeight(64); tl=QHBoxLayout(top); tl.setContentsMargins(22,10,22,10)
+        top=QFrame(objectName="topbar"); top.setFixedHeight(56); tl=QHBoxLayout(top); tl.setContentsMargins(22,10,22,10)
         logo=QLabel("◈"); logo.setStyleSheet("font-size:26px;color:#8b6cff;"); titles=QVBoxLayout(); titles.setSpacing(0)
-        titles.addWidget(QLabel("LumaLayer",objectName="brand")); titles.addWidget(QLabel("HYBRID LIGHTBOX DESIGNER",objectName="eyebrow")); tl.addWidget(logo); tl.addLayout(titles); tl.addStretch()
+        titles.addWidget(QLabel("LumaLayer",objectName="brand")); tl.addWidget(logo); tl.addLayout(titles); tl.addSpacing(24)
         self.new_btn=QPushButton("New"); self.new_btn.clicked.connect(self.new_project);self.open_btn=QPushButton("Load"); self.open_btn.clicked.connect(self.open_project); self.save_btn=QPushButton("Save"); self.save_btn.clicked.connect(self.save_project);self.undo_btn=QPushButton("↶ Undo",objectName="ghost");self.undo_btn.clicked.connect(self.undo);self.redo_btn=QPushButton("↷ Redo",objectName="ghost");self.redo_btn.clicked.connect(self.redo)
-        self.export_btn=QPushButton("Export STLs",objectName="primary"); self.export_btn.clicked.connect(self.export_stls); tl.addWidget(self.new_btn);tl.addWidget(self.open_btn); tl.addWidget(self.save_btn);tl.addSpacing(8);tl.addWidget(self.undo_btn);tl.addWidget(self.redo_btn); tl.addWidget(self.export_btn); outer.addWidget(top)
-        body=QHBoxLayout(); body.setContentsMargins(16,16,16,14); body.setSpacing(14)
-        left=QFrame(objectName="sidebar"); left.setFixedWidth(260);left_shell=QVBoxLayout(left);left_shell.setContentsMargins(1,1,1,1);left_shell.setSpacing(0);sidebar_scroll=QScrollArea(objectName="sidebarScroll");sidebar_scroll.setWidgetResizable(True);sidebar_scroll.setFrameShape(QFrame.NoFrame);sidebar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff);sidebar_content=QWidget();ll=QVBoxLayout(sidebar_content);ll.setContentsMargins(13,15,13,13);ll.setSpacing(10);ll.setSizeConstraint(QLayout.SetMinAndMaxSize);sidebar_scroll.setWidget(sidebar_content);left_shell.addWidget(sidebar_scroll);self.segments_toggle=QPushButton("▸  SEGMENTS",objectName="ghost");self.segments_toggle.setCheckable(True);self.segments_toggle.setChecked(False);self.segments_toggle.setStyleSheet("text-align:left;");self.segments_toggle.toggled.connect(self.toggle_segments);ll.addWidget(self.segments_toggle);self.segments_content=QWidget();segments_layout=QVBoxLayout(self.segments_content);segments_layout.setContentsMargins(0,0,0,0);segments_layout.setSpacing(10)
-        ll.addWidget(QLabel("SOURCE IMAGES",objectName="heading"));self.source_images=QListWidget();self.source_images.setMaximumHeight(132);self.source_images.currentRowChanged.connect(self.select_source_image);ll.addWidget(self.source_images);source_actions=QHBoxLayout();self.add_source_button=QPushButton("＋ Add image");self.add_source_button.clicked.connect(self.add_source_image);self.remove_source_button=QPushButton("− Remove");self.remove_source_button.clicked.connect(self.remove_source_image);source_actions.addWidget(self.add_source_button);source_actions.addWidget(self.remove_source_button);ll.addLayout(source_actions)
+        self.export_btn=QPushButton("Export STLs",objectName="primary"); self.export_btn.clicked.connect(self.export_stls); tl.addWidget(self.new_btn);tl.addWidget(self.open_btn)
+        tl.addStretch()
+        tl.addWidget(self.undo_btn)
+        tl.addWidget(self.redo_btn)
+        tl.addStretch()
+        tl.addWidget(self.save_btn)
+        tl.addWidget(self.export_btn)
+        outer.addWidget(top)
+        body=QHBoxLayout(); body.setContentsMargins(0,0,0,0); body.setSpacing(0)
+        left=QFrame(objectName="sidebar"); left.setFixedWidth(260);left_shell=QVBoxLayout(left);left_shell.setContentsMargins(1,1,1,1);left_shell.setSpacing(0);sidebar_scroll=QScrollArea(objectName="sidebarScroll");sidebar_scroll.setWidgetResizable(True);sidebar_scroll.setFrameShape(QFrame.NoFrame);sidebar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff);sidebar_content=QWidget(objectName="sourcesContent");ll=QVBoxLayout(sidebar_content);ll.setContentsMargins(13,15,13,13);ll.setSpacing(7);ll.setSizeConstraint(QLayout.SetMinAndMaxSize);sidebar_scroll.setWidget(sidebar_content);left_shell.addWidget(sidebar_scroll);self.segments_toggle=QPushButton("▸  Segments",objectName="ghost");self.segments_toggle.setCheckable(True);self.segments_toggle.setChecked(False);self.segments_toggle.setStyleSheet("text-align:left;");self.segments_toggle.toggled.connect(self.toggle_segments);self.segments_content=QWidget();segments_layout=QVBoxLayout(self.segments_content);segments_layout.setContentsMargins(0,0,0,0);segments_layout.setSpacing(10)
+        ll.addWidget(QLabel("Sources",objectName="heading"));self.source_images=QListWidget();self.source_images.setFixedHeight(80);self.source_images.setIconSize(QSize(64,50));self.source_images.currentRowChanged.connect(self.select_source_image);ll.addWidget(self.source_images);source_actions=QHBoxLayout();self.add_source_button=QPushButton("＋ Add image");self.add_source_button.clicked.connect(self.add_source_image);self.remove_source_button=QPushButton("− Remove");self.remove_source_button.clicked.connect(self.remove_source_image);source_actions.addWidget(self.add_source_button);source_actions.addWidget(self.remove_source_button);ll.addLayout(source_actions)
+        ll.addWidget(self.segments_toggle)
         self.segments=SegmentList(); self.segments.setSelectionMode(QAbstractItemView.ExtendedSelection); self.segments.setIconSize(QSize(18,18)); self.segments.currentRowChanged.connect(self.select_segment); self.segments.itemSelectionChanged.connect(self.segment_selection_changed); self.segments.remove_requested.connect(self.remove_segment);self.segments.row_hovered.connect(self.hover_segment_index);self.segments.hover_left.connect(self.clear_hover); segments_layout.addWidget(self.segments,1)
-        segment_actions=QHBoxLayout(); self.replace_segment=QPushButton("Replace"); self.add_segment=QPushButton("Add"); self.subtract_segment=QPushButton("Erase"); self.replace_segment.clicked.connect(lambda:self.apply_segment("replace")); self.add_segment.clicked.connect(lambda:self.apply_segment("add")); self.subtract_segment.clicked.connect(lambda:self.apply_segment("erase")); segment_actions.addWidget(self.replace_segment); segment_actions.addWidget(self.add_segment); segment_actions.addWidget(self.subtract_segment); segments_layout.addLayout(segment_actions);self.segments_content.hide();ll.addWidget(self.segments_content,1)
-        width_filter=QHBoxLayout();width_filter.addWidget(QLabel("Min print width",objectName="muted"));self.minimum_print_width=self.spin(0,10,.4," mm");self.minimum_print_width.setToolTip("Remove regions narrower than this physical width from every layer and segment mask");self.minimum_print_width.valueChanged.connect(lambda: self.refresh() if self.view == "Print detail" else None);width_filter.addWidget(self.minimum_print_width,1);ll.addLayout(width_filter);self.remove_thin_button=QPushButton("Clean all masks");self.remove_thin_button.setToolTip("Apply the minimum print width to every physical layer and generated segment mask");self.remove_thin_button.clicked.connect(self.remove_thin_all_masks);ll.addWidget(self.remove_thin_button)
+        segment_actions=QHBoxLayout(); self.replace_segment=QPushButton("Replace"); self.add_segment=QPushButton("Add"); self.subtract_segment=QPushButton("Erase"); self.replace_segment.clicked.connect(lambda:self.apply_segment("replace")); self.add_segment.clicked.connect(lambda:self.apply_segment("add")); self.subtract_segment.clicked.connect(lambda:self.apply_segment("erase")); segment_actions.addWidget(self.replace_segment); segment_actions.addWidget(self.add_segment); segment_actions.addWidget(self.subtract_segment); segments_layout.addLayout(segment_actions);self.segments_content.hide();self.segments.setFixedHeight(140);ll.addWidget(self.segments_content)
+
         self.ai_quality=QComboBox(); self.ai_quality.addItems(["Accurate (Large)","Base (Base+)","Fast (Tiny)"]); ll.addWidget(self.ai_quality)
         segment_filter=QHBoxLayout(); segment_filter.addWidget(QLabel("Min segment",objectName="muted")); self.minimum_segment_area=QSpinBox(); self.minimum_segment_area.setRange(0,10_000_000); self.minimum_segment_area.setValue(100); self.minimum_segment_area.setSuffix(" px"); self.minimum_segment_area.setSpecialValueText("Disabled"); self.minimum_segment_area.setToolTip("Discard generated segments smaller than this pixel area; set to 0 to disable"); segment_filter.addWidget(self.minimum_segment_area,1); ll.addLayout(segment_filter)
-        self.ai_button=QPushButton("◉  Segment image",objectName="primary"); self.ai_button.clicked.connect(self.run_ai); ll.addWidget(self.ai_button)
+        self.ai_button=QPushButton("◉  Segment image"); self.ai_button.clicked.connect(self.run_ai); ll.addWidget(self.ai_button)
         depth_separation=QHBoxLayout(); depth_separation.addWidget(QLabel("Depth separation",objectName="muted")); self.depth_separation=QDoubleSpinBox(); self.depth_separation.setRange(.25,4); self.depth_separation.setSingleStep(.25); self.depth_separation.setDecimals(2); self.depth_separation.setValue(1); self.depth_separation.setSuffix("×"); self.depth_separation.setToolTip("Higher values push near and far objects toward more widely separated layers"); depth_separation.addWidget(self.depth_separation,1); ll.addLayout(depth_separation)
         self.auto_layer_button=QPushButton("✦  Auto-assign to layers"); self.auto_layer_button.clicked.connect(self.auto_assign_layers); ll.addWidget(self.auto_layer_button)
         self.fast_layer_button=QPushButton("✦  Split colors into layers"); self.fast_layer_button.setToolTip("Fast local color splitting; no AI model download required"); self.fast_layer_button.clicked.connect(self.split_colors_into_layers); ll.addWidget(self.fast_layer_button)
-        self.optimize=QPushButton("✦  Optimize light paths"); self.optimize.setToolTip(f"Uses a fixed {OPTIMIZER_NOZZLE_DIAMETER_MM:g} mm nozzle diameter"); self.optimize.clicked.connect(self.run_optimize); self.add_connectors_button=QPushButton("＋  Add connectors");self.add_connectors_button.setToolTip("Generate and visualize the structural connectors that will be included during export");self.add_connectors_button.clicked.connect(self.add_connectors); ll.addWidget(self.optimize);ll.addWidget(self.add_connectors_button)
+        ll.addSpacing(10)
+        ll.addWidget(QLabel("Structure",objectName="heading"))
+        width_filter=QHBoxLayout();width_filter.addWidget(QLabel("Min print width",objectName="muted"));self.minimum_print_width=self.spin(0,10,.4," mm");self.minimum_print_width.setToolTip("Remove regions narrower than this physical width from every layer and segment mask");self.minimum_print_width.valueChanged.connect(lambda: self.refresh() if self.view == "Print detail" else None);width_filter.addWidget(self.minimum_print_width,1);ll.addLayout(width_filter);self.remove_thin_button=QPushButton("Clean all masks");self.remove_thin_button.setToolTip("Apply the minimum print width to every physical layer and generated segment mask");self.remove_thin_button.clicked.connect(self.remove_thin_all_masks);ll.addWidget(self.remove_thin_button)
+        self.add_connectors_button=QPushButton("＋  Add connectors");self.add_connectors_button.setToolTip("Generate and visualize the structural connectors that will be included during export");self.add_connectors_button.clicked.connect(self.add_connectors); ll.addWidget(self.add_connectors_button)
         stage=QFrame(objectName="stage"); sl=QVBoxLayout(stage); sl.setContentsMargins(12,12,12,12); sl.setSpacing(10)
         main_view=QWidget();main_view_layout=QVBoxLayout(main_view);main_view_layout.setContentsMargins(0,0,0,0);main_view_layout.setSpacing(5);sh=QHBoxLayout();self.stage_title=QLabel("Canvas",objectName="heading");self.stage_meta=QLabel("No image loaded",objectName="muted");self.aspect_box=QComboBox();self.aspect_box.addItem("▭  Original",None)
         for label,ratio in (("Square 1:1",(1,1)),("Landscape 4:3",(4,3)),("Landscape 16:9",(16,9)),("Portrait 3:4",(3,4)),("Portrait 9:16",(9,16))):self.aspect_box.addItem(("▯  " if ratio[0]<ratio[1] else "▭  ")+label,ratio)
-        self.aspect_box.currentIndexChanged.connect(self.change_canvas_ratio);sh.addWidget(self.stage_title);sh.addStretch();sh.addWidget(self.aspect_box);sh.addWidget(self.stage_meta);main_view_layout.addLayout(sh)
+        self.aspect_box.currentIndexChanged.connect(self.change_canvas_ratio)
+        self.stage_title.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        sh.addWidget(self.stage_title,1)
+
+        main_view_layout.addLayout(sh)
         self.canvas_stack=QStackedWidget(); self.canvas=Canvas(); self.canvas.edit_started.connect(self.begin_brush_history);self.canvas.edit_finished.connect(self.finish_brush_edit);self.canvas.painted.connect(self.paint_mask); self.canvas.wand_requested.connect(self.apply_wand);self.canvas.transform_dragged.connect(self.mouse_transform_layer); self.canvas.hovered.connect(self.hover_segment); self.canvas.hover_left.connect(self.clear_hover); self.canvas.segment_requested.connect(self.select_segment_at);self.canvas.segment_picker_requested.connect(self.show_segment_picker); self.canvas.crop_requested.connect(self.apply_crop); empty=QWidget(); el=QVBoxLayout(empty); el.setAlignment(Qt.AlignCenter)
-        icon=QLabel("◫"); icon.setAlignment(Qt.AlignCenter); icon.setStyleSheet("font-size:54px;color:#6551c8;"); title=QLabel("Start with an image",objectName="emptyTitle"); title.setAlignment(Qt.AlignCenter); copy=QLabel("Import a JPEG, PNG, or WebP to create three editable layers.",objectName="emptyCopy"); copy.setAlignment(Qt.AlignCenter)
+        icon=QLabel("◫"); icon.setAlignment(Qt.AlignCenter); icon.setStyleSheet("font-size:54px;color:#6551c8;"); title=QLabel("Start with an image",objectName="emptyTitle"); title.setAlignment(Qt.AlignCenter); copy=QLabel("Import a JPEG, PNG, or WebP to create three editable layers.",objectName="emptyCopy"); copy.setAlignment(Qt.AlignCenter);copy.setWordWrap(True)
         choose=QPushButton("Choose image…",objectName="primary"); choose.clicked.connect(self.open_image); choose.setFixedWidth(150); el.addStretch(); el.addWidget(icon); el.addWidget(title); el.addWidget(copy); el.addSpacing(8); el.addWidget(choose,0,Qt.AlignCenter); el.addStretch(); self.canvas_stack.addWidget(empty); self.canvas_stack.addWidget(self.canvas);main_view_layout.addWidget(self.canvas_stack,1)
-        illustration=QWidget();illustration.setMinimumWidth(220);illustration_layout=QVBoxLayout(illustration);illustration_layout.setContentsMargins(0,0,0,0);illustration_layout.setSpacing(5);illustration_layout.addWidget(QLabel("ILLUSTRATION",objectName="heading"));self.illustration=PreviewLabel();self.illustration.setMinimumSize(210,135);self.illustration.setStyleSheet("background:#0c0e12;border:1px solid #303642;border-radius:8px;");illustration_layout.addWidget(self.illustration,1)
+        illustration=QWidget();illustration.setMinimumWidth(220);illustration_layout=QVBoxLayout(illustration);illustration_layout.setContentsMargins(0,0,0,0);illustration_layout.setSpacing(5);illustration_layout.addWidget(QLabel("ILLUSTRATION",objectName="heading"));self.illustration=PreviewLabel();self.illustration.setMinimumSize(210,135);self.illustration.setStyleSheet("background:#101015;border:1px solid #303642;border-radius:8px;");illustration_layout.addWidget(self.illustration,1)
         self.preview_splitter=QSplitter(Qt.Horizontal);self.preview_splitter.setObjectName("previewSplitter");self.preview_splitter.setChildrenCollapsible(False);self.preview_splitter.setHandleWidth(8);self.preview_splitter.addWidget(main_view);self.preview_splitter.addWidget(illustration);self.preview_splitter.setStretchFactor(0,3);self.preview_splitter.setStretchFactor(1,1);self.preview_splitter.setSizes([720,240]);sl.addWidget(self.preview_splitter,1)
-        tools=QFrame(objectName="toolstrip"); tr=QHBoxLayout(tools); tr.setContentsMargins(8,6,8,6); self.view_box=QComboBox(); self.view_box.addItems(["Image","Segmentations","Selected segment","Layer segments","Connector view","Depth map","Selected mask","Floating parts","Print detail","Backlit preview"]); self.view_box.currentTextChanged.connect(self.set_view); self.tool_box=QComboBox();self.tool_box.addItems(["Brush","Magic wand","Transform","Pen"]);self.tool_box.currentIndexChanged.connect(self.tool_changed);self.brush=QSlider(Qt.Horizontal); self.brush.setRange(1,30); self.brush.setValue(5); self.brush.setFixedWidth(120); self.brush.setToolTip("Brush radius in pixels"); self.brush_value=QLabel("5 px",objectName="muted"); self.brush_value.setMinimumWidth(48); self.brush.valueChanged.connect(self.tool_value_changed);self.wand_inverse=QCheckBox("Inverse (deselect)");self.wand_inverse.toggled.connect(self.inverse_changed);self.wand_inverse.hide()
+        tools=QFrame(objectName="toolstrip"); tr=QHBoxLayout(tools); tr.setContentsMargins(6,5,6,5);tr.setSpacing(5); self.view_box=QComboBox(); self.view_box.addItems(["Image","Segmentations","Selected segment","Layer segments","Connector view","Depth map","Selected mask","Floating parts","Print detail","Backlit preview"]); self.view_box.currentTextChanged.connect(self.set_view); self.tool_box=QComboBox();self.tool_box.addItems(["Brush","Magic wand","Transform","Pen"]);self.tool_box.currentIndexChanged.connect(self.tool_changed);self.brush=QSlider(Qt.Horizontal); self.brush.setRange(1,30); self.brush.setValue(5); self.brush.setMinimumWidth(50); self.brush.setMaximumWidth(108); self.brush.setToolTip("Brush radius in pixels"); self.brush_value=QLabel("5 px",objectName="muted"); self.brush_value.setFixedWidth(39); self.brush.valueChanged.connect(self.tool_value_changed);self.wand_inverse=QCheckBox("Inverse (deselect)");self.wand_inverse.toggled.connect(self.inverse_changed);self.wand_inverse.hide()
         self.crop_button=QPushButton("Crop");self.crop_button.clicked.connect(self.begin_crop);self.scale_image_button=QPushButton("Scale image…");self.scale_image_button.clicked.connect(self.scale_image);self.fit_image_button=QPushButton("Auto fit image");self.fit_image_button.clicked.connect(self.auto_fit_image);self.subtract_button=QPushButton("Subtract");self.subtract_button.setToolTip("Subtract another layer's mask from the current layer");self.subtract_button.clicked.connect(self.subtract_layer);self.add_layer_button=QPushButton("Add layer…");self.add_layer_button.setToolTip("Choose a layer whose mask will be added to the current layer");self.add_layer_button.clicked.connect(self.add_selected_layer);self.fill_gaps_button=QPushButton("Fill gaps");self.fill_gaps_button.setToolTip("Cover every image pixel not already covered by previous layers, with an optional overlap margin");self.fill_gaps_button.clicked.connect(self.fill_gaps)
         self.delete_floating_parts_button=QPushButton("Delete floating parts");self.delete_floating_parts_button.setToolTip("Remove highlighted disconnected pieces from the selected layer");self.delete_floating_parts_button.clicked.connect(self.delete_floating_parts);self.delete_floating_parts_button.hide()
-        self.tool_hint=QLabel("Drag to paint  ·  Right-drag to erase",objectName="muted");tr.addWidget(QLabel("View",objectName="muted")); tr.addWidget(self.view_box);tr.addWidget(self.crop_button);tr.addWidget(self.scale_image_button);tr.addWidget(self.fit_image_button); tr.addSpacing(10);tr.addWidget(self.tool_box); tr.addWidget(self.brush); tr.addWidget(self.brush_value);tr.addWidget(self.subtract_button);tr.addWidget(self.add_layer_button);tr.addWidget(self.fill_gaps_button);tr.addWidget(self.wand_inverse); tr.addStretch(); tr.addWidget(self.tool_hint); sl.addWidget(tools)
-        layer_dock=QFrame(objectName="layerDock");layer_dock_layout=QHBoxLayout(layer_dock);layer_dock_layout.setContentsMargins(10,8,10,8);layer_dock_layout.setSpacing(12);layer_browser=QWidget();layer_browser_layout=QVBoxLayout(layer_browser);layer_browser_layout.setContentsMargins(0,0,0,0);layer_browser_layout.setSpacing(5);layer_header=QHBoxLayout();self.layer_heading=QLabel("LAYERS",objectName="heading");layer_header.addWidget(self.layer_heading);layer_header.addStretch();self.floating_parts_button=QPushButton("Highlight floating parts",objectName="ghost");self.floating_parts_button.setToolTip("Highlight every disconnected piece outside the largest body of the selected layer");self.floating_parts_button.clicked.connect(self.highlight_floating_parts);layer_header.addWidget(self.floating_parts_button);layer_header.addWidget(self.delete_floating_parts_button);self.full_mask_button=QPushButton("Full mask",objectName="ghost");self.full_mask_button.setToolTip("Select the entire image in the current layer");self.full_mask_button.clicked.connect(self.full_mask);layer_header.addWidget(self.full_mask_button);self.clear_layer_button=QPushButton("Clear selected layer",objectName="ghost");self.clear_layer_button.clicked.connect(self.clear_layer);layer_header.addWidget(self.clear_layer_button);layer_browser_layout.addLayout(layer_header)
-        self.layers=LayerList(objectName="layerStrip");self.layers.setItemDelegate(LayerItemDelegate(self.layers));self.layers.setViewMode(QListView.IconMode);self.layers.setFlow(QListView.LeftToRight);self.layers.setWrapping(False);self.layers.setResizeMode(QListView.Adjust);self.layers.setMovement(QListView.Static);self.layers.setDragDropMode(QAbstractItemView.InternalMove);self.layers.setDragEnabled(True);self.layers.setAcceptDrops(True);self.layers.viewport().setAcceptDrops(True);self.layers.setDefaultDropAction(Qt.MoveAction);self.layers.setDropIndicatorShown(False);self.layers.setGridSize(QSize(138,146));self.layers.setIconSize(QSize(112,102));self.layers.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel);self.layers.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff);self.layers.currentRowChanged.connect(self.refresh_controls);self.layers.add_requested.connect(self.add_layer);self.layers.remove_requested.connect(self.remove_layer);self.layers.move_requested.connect(self.move_layer);self.layers.link_toggled.connect(self.toggle_layer_link);layer_browser_layout.addWidget(self.layers,1);layer_dock_layout.addWidget(layer_browser,2)
-        layer_dock.setFixedHeight(205);sl.addWidget(layer_dock)
-        inspector=QWidget();il=QVBoxLayout(inspector);il.setContentsMargins(0,0,0,0);il.setSpacing(10);self.layer_settings_toggle=QPushButton("▸  LAYER SETTINGS",objectName="ghost");self.layer_settings_toggle.setCheckable(True);self.layer_settings_toggle.setChecked(False);self.layer_settings_toggle.setStyleSheet("text-align:left;");self.layer_settings_toggle.toggled.connect(self.toggle_layer_settings);il.addWidget(self.layer_settings_toggle);self.layer_settings_content=QWidget();layer_settings_layout=QVBoxLayout(self.layer_settings_content);layer_settings_layout.setContentsMargins(0,0,0,0);layer_settings_layout.setSpacing(12);self.selected_name=QLabel("Selected layer",objectName="heading");layer_settings_layout.addWidget(self.selected_name);self.apply_settings_to_all=QCheckBox("Apply settings to all layers");self.apply_settings_to_all.setChecked(True);self.apply_settings_to_all.setToolTip("When unchecked, each layer keeps its own behavior and material settings");self.apply_settings_to_all.toggled.connect(self.apply_all_layers_toggled);layer_settings_layout.addWidget(self.apply_settings_to_all)
+        self.tool_hint=QLabel("Drag to paint  ·  Right-drag to erase",objectName="muted")
+        self.tool_hint.setAlignment(Qt.AlignCenter)
+        self.tool_hint.setWordWrap(True)
+        self.view_tabs = QFrame(objectName="toolstrip")
+        tabs = QHBoxLayout(self.view_tabs)
+        tabs.setContentsMargins(4,4,4,4)
+        tabs.setSpacing(2)
+        self.view_buttons = {}
+        for label, view in (("Source","Image"), ("Segments","Segmentations"),
+                            ("Depth","Depth map"), ("Mask","Selected mask"),
+                            ("Backlit","Backlit preview")):
+            button = QPushButton(label,objectName="viewTab")
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setChecked(self.view_box.currentText() == view)
+            button.clicked.connect(lambda checked, name=view: self.view_box.setCurrentText(name))
+            tabs.addWidget(button)
+            self.view_buttons[view] = button
+        self.view_box.currentTextChanged.connect(self._sync_view_tabs)
+        sl.insertWidget(0,self.view_tabs,0,Qt.AlignHCenter)
+        illustration.hide()
+        self.compare_button = QPushButton("Illustration", objectName="viewTab")
+        self.compare_button.setCheckable(True)
+        self.compare_button.toggled.connect(illustration.setVisible)
+        self.compare_button.toggled.connect(self.stage_title.setHidden)
+        sh.addWidget(self.compare_button)
+        sh.addWidget(self.view_box)
+        tr.addWidget(self.crop_button)
+        tr.addWidget(self.tool_box)
+        tr.addWidget(self.brush)
+        tr.addSpacing(4)
+        tr.addWidget(self.brush_value)
+        self.zoom_reset = QPushButton("100%",objectName="viewTab")
+        self.zoom_reset.setFixedWidth(64)
+        self.zoom_reset.setToolTip("Reset zoom to fit")
+        self.zoom_reset.clicked.connect(self.canvas.reset_zoom)
+        self.canvas.zoom_changed.connect(lambda value: self.zoom_reset.setText(f"{value}%"))
+        for label, action in (("−",lambda: self.canvas._zoom_by(.8)),
+                              ("+",lambda: self.canvas._zoom_by(1.25))):
+            button = QPushButton(label,objectName="viewTab")
+            button.setAccessibleName("Zoom in" if label == "+" else "Zoom out")
+            button.clicked.connect(action)
+            tr.addWidget(button)
+            if label == "−":tr.addWidget(self.zoom_reset)
+        self.zoom_tools = tools
+        sl.addWidget(tools,0,Qt.AlignHCenter)
+        sl.addWidget(self.wand_inverse,0,Qt.AlignCenter)
+        sl.addWidget(self.tool_hint)
+        ll.addSpacing(10)
+        ll.addWidget(QLabel("Canvas",objectName="heading"))
+        ll.addWidget(self.aspect_box)
+        ll.addWidget(self.scale_image_button)
+        ll.addWidget(self.fit_image_button)
+        ll.addStretch()
+        layer_dock=QFrame(objectName="layerDock");layer_dock_layout=QVBoxLayout(layer_dock);layer_dock_layout.setContentsMargins(14,15,14,14);layer_dock_layout.setSpacing(12);layer_browser=QWidget();layer_browser_layout=QVBoxLayout(layer_browser);layer_browser_layout.setContentsMargins(0,0,0,0);layer_browser_layout.setSpacing(5);layer_header=QHBoxLayout();self.layer_heading=QLabel("Layers",objectName="heading");layer_header.addWidget(self.layer_heading);layer_header.addStretch();self.floating_parts_button=QPushButton("Highlight floating parts",objectName="ghost");self.floating_parts_button.setToolTip("Highlight every disconnected piece outside the largest body of the selected layer");self.floating_parts_button.clicked.connect(self.highlight_floating_parts);self.full_mask_button=QPushButton("Full mask",objectName="ghost");self.full_mask_button.setToolTip("Select the entire image in the current layer");self.full_mask_button.clicked.connect(self.full_mask);self.clear_layer_button=QPushButton("Clear selected layer",objectName="ghost");self.clear_layer_button.clicked.connect(self.clear_layer);layer_browser_layout.addLayout(layer_header)
+        self.layers=LayerList(objectName="layerStrip");self.layers.setItemDelegate(LayerItemDelegate(self.layers));self.layers.setViewMode(QListView.ListMode);self.layers.setFlow(QListView.TopToBottom);self.layers.setWrapping(False);self.layers.setResizeMode(QListView.Adjust);self.layers.setMovement(QListView.Static);self.layers.setDragDropMode(QAbstractItemView.InternalMove);self.layers.setDragEnabled(True);self.layers.setAcceptDrops(True);self.layers.viewport().setAcceptDrops(True);self.layers.setDefaultDropAction(Qt.MoveAction);self.layers.setDropIndicatorShown(False);self.layers.setIconSize(QSize(68,50));self.layers.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel);self.layers.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff);self.layers.currentRowChanged.connect(self.refresh_controls);self.layers.add_requested.connect(self.add_layer);self.layers.remove_requested.connect(self.remove_layer);self.layers.move_requested.connect(self.move_layer);self.layers.link_toggled.connect(self.toggle_layer_link);layer_browser_layout.addWidget(self.layers,1);layer_dock_layout.addWidget(layer_browser)
+        self.layers.setFixedHeight(264)
+        self.layers.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        mask_actions = QHBoxLayout()
+        self.clear_layer_button.setText("Clear mask")
+        mask_actions.addWidget(self.full_mask_button)
+        mask_actions.addWidget(self.clear_layer_button)
+        layer_browser_layout.addLayout(mask_actions)
+        layer_browser_layout.addWidget(self.floating_parts_button)
+        layer_browser_layout.addWidget(self.delete_floating_parts_button)
+        inspector=QWidget();il=QVBoxLayout(inspector);il.setContentsMargins(0,0,0,0);il.setSpacing(10);self.layer_settings_toggle=QPushButton("▸  Layer settings",objectName="ghost");self.layer_settings_toggle.setCheckable(True);self.layer_settings_toggle.setChecked(False);self.layer_settings_toggle.setStyleSheet("text-align:left;");self.layer_settings_toggle.toggled.connect(self.toggle_layer_settings);il.addWidget(self.layer_settings_toggle);self.layer_settings_content=QWidget();layer_settings_layout=QVBoxLayout(self.layer_settings_content);layer_settings_layout.setContentsMargins(0,0,0,0);layer_settings_layout.setSpacing(12);self.selected_name=QLabel("Selected layer",objectName="heading");layer_settings_layout.addWidget(self.selected_name);self.apply_settings_to_all=QCheckBox("Apply settings to all layers");self.apply_settings_to_all.setChecked(True);self.apply_settings_to_all.setToolTip("When unchecked, each layer keeps its own behavior and material settings");self.apply_settings_to_all.toggled.connect(self.apply_all_layers_toggled);layer_settings_layout.addWidget(self.apply_settings_to_all)
         form=QFormLayout(); form.setVerticalSpacing(11); self.mode=QComboBox(); self.mode.addItems([x.value.title() for x in LayerMode]); self.mode.currentTextChanged.connect(self.settings_changed); form.addRow("Behavior",self.mode)
-        self.min_t=self.spin(.2,10,.4," mm"); self.max_t=self.spin(.2,10,1.6," mm"); self.mu=self.spin(.01,5,.75); self.gamma=self.spin(.1,5,1); form.addRow("Minimum",self.min_t); form.addRow("Maximum",self.max_t); form.addRow("Attenuation",self.mu); form.addRow("Gamma",self.gamma); layer_settings_layout.addLayout(form);self.layer_settings_content.hide();il.addWidget(self.layer_settings_content); il.addSpacing(8);self.project_settings_toggle=QPushButton("▸  PROJECT",objectName="ghost");self.project_settings_toggle.setCheckable(True);self.project_settings_toggle.setChecked(False);self.project_settings_toggle.setStyleSheet("text-align:left;");self.project_settings_toggle.toggled.connect(self.toggle_project_settings);il.addWidget(self.project_settings_toggle);self.project_settings_content=QWidget();project_settings_layout=QVBoxLayout(self.project_settings_content);project_settings_layout.setContentsMargins(0,0,0,0); pf=QFormLayout(); self.width_mm=self.spin(1,500,120," mm"); self.mesh_res=self.spin(.05,1,.12," mm"); self.mesh_res.setToolTip("Fine geometry can be sampled below nozzle width to preserve curves and narrow gaps"); self.print_smoothing=self.spin(0,3,0," mm"); self.print_smoothing.setToolTip("Rounds noisy mask edges and smooths thickness changes during STL export; leave at 0 for maximum detail"); self.structure=QComboBox(); self.structure.addItems(["Hidden bridges","Solid backing","Legacy bridges"]); self.structure.currentIndexChanged.connect(self.settings_changed); self.backing=self.spin(.2,1.5,.6," mm"); self.frame_width=self.spin(.5,10,1," mm"); self.frame_thickness=self.spin(.8,10,3," mm"); pf.addRow("Print width",self.width_mm); pf.addRow("Mesh detail",self.mesh_res); pf.addRow("Print smoothing",self.print_smoothing); pf.addRow("Structure",self.structure); pf.addRow("Backing",self.backing); pf.addRow("Border width",self.frame_width); pf.addRow("Border thickness",self.frame_thickness);project_settings_layout.addLayout(pf);self.project_settings_content.hide();il.addWidget(self.project_settings_content); il.addStretch()
+        self.min_t=self.spin(.2,10,.4," mm"); self.max_t=self.spin(.2,10,1.6," mm"); self.mu=self.spin(.01,5,.75); self.gamma=self.spin(.1,5,1); form.addRow("Minimum",self.min_t); form.addRow("Maximum",self.max_t); form.addRow("Attenuation",self.mu); form.addRow("Gamma",self.gamma); layer_settings_layout.addLayout(form);self.layer_settings_content.hide();il.addWidget(self.layer_settings_content); il.addSpacing(8);self.project_settings_toggle=QPushButton("▸  Project",objectName="ghost");self.project_settings_toggle.setCheckable(True);self.project_settings_toggle.setChecked(False);self.project_settings_toggle.setStyleSheet("text-align:left;");self.project_settings_toggle.toggled.connect(self.toggle_project_settings);il.addWidget(self.project_settings_toggle);self.project_settings_content=QWidget();project_settings_layout=QVBoxLayout(self.project_settings_content);project_settings_layout.setContentsMargins(0,0,0,0); pf=QFormLayout(); self.width_mm=self.spin(1,500,120," mm"); self.mesh_res=self.spin(.05,1,.12," mm"); self.mesh_res.setToolTip("Fine geometry can be sampled below nozzle width to preserve curves and narrow gaps"); self.print_smoothing=self.spin(0,3,0," mm"); self.print_smoothing.setToolTip("Rounds noisy mask edges and smooths thickness changes during STL export; leave at 0 for maximum detail"); self.structure=QComboBox(); self.structure.addItems(["Hidden bridges","Solid backing","Legacy bridges"]); self.structure.currentIndexChanged.connect(self.settings_changed); self.backing=self.spin(.2,1.5,.6," mm"); self.frame_width=self.spin(.5,10,1," mm"); self.frame_thickness=self.spin(.8,10,3," mm"); pf.addRow("Print width",self.width_mm); pf.addRow("Mesh detail",self.mesh_res); pf.addRow("Print smoothing",self.print_smoothing); pf.addRow("Structure",self.structure); pf.addRow("Backing",self.backing); pf.addRow("Border width",self.frame_width); pf.addRow("Border thickness",self.frame_thickness);project_settings_layout.addLayout(pf);self.project_settings_content.hide();il.addWidget(self.project_settings_content); il.addStretch()
         transform_form=QFormLayout();self.transform_x=QDoubleSpinBox();self.transform_y=QDoubleSpinBox();self.transform_scale_x=QDoubleSpinBox();self.transform_scale_y=QDoubleSpinBox();self.transform_rotation=QDoubleSpinBox()
         for widget in (self.transform_x,self.transform_y):widget.setRange(-10000,10000);widget.setSuffix(" px");widget.valueChanged.connect(self.transform_changed)
         for widget in (self.transform_scale_x,self.transform_scale_y):widget.setRange(.05,10);widget.setSingleStep(.05);widget.setValue(1);widget.setSuffix("×");widget.valueChanged.connect(self.transform_changed)
         self.transform_rotation.setRange(-180,180);self.transform_rotation.setSingleStep(1);self.transform_rotation.setSuffix("°");self.transform_rotation.valueChanged.connect(self.transform_changed)
         transform_form.addRow("Output X",self.transform_x);transform_form.addRow("Output Y",self.transform_y);transform_form.addRow("Output width",self.transform_scale_x);transform_form.addRow("Output height",self.transform_scale_y);transform_form.addRow("Rotation",self.transform_rotation);layer_settings_layout.addLayout(transform_form)
-        note=QLabel("TIP\nOverlapping masks are intentional. Optimize Light Paths removes unnecessary material from rear layers.",objectName="muted"); note.setWordWrap(True); note.setStyleSheet("background:#1e222b;border:1px solid #2d333f;border-radius:9px;padding:11px;color:#8e98aa;"); il.addWidget(note)
-        ll.addWidget(inspector);body.addWidget(left);body.addWidget(stage,1);outer.addLayout(body,1);self.setCentralWidget(root);self.setStatusBar(QStatusBar());self.statusBar().showMessage("Ready — open an image to begin")
+        self.layer_settings_toggle.setChecked(True)
+        layer_dock_layout.addWidget(inspector)
+        layer_dock_layout.addWidget(QLabel("Mask operations",objectName="heading"))
+        for button in (self.subtract_button,self.add_layer_button,self.fill_gaps_button):
+            layer_dock_layout.addWidget(button)
+        layer_dock_layout.addStretch()
+        right = QScrollArea(objectName="sidebarScroll")
+        right.setFixedWidth(282)
+        right.setFrameShape(QFrame.NoFrame)
+        right.setWidgetResizable(True)
+        right.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        right.setWidget(layer_dock)
+        body.addWidget(left)
+        body.addWidget(stage,1)
+        body.addWidget(right)
+        outer.addLayout(body,1)
+        self.setCentralWidget(root)
+        self.setStatusBar(QStatusBar())
+        self.statusBar().addPermanentWidget(self.stage_meta)
+        self.statusBar().showMessage("Ready — open an image to begin")
+
+    def _sync_view_tabs(self, view):
+        for name, button in self.view_buttons.items():
+            button.setAutoExclusive(False)
+            button.setChecked(name == view)
+            button.setAutoExclusive(True)
+
     def _build_menu(self):
         menu=self.menuBar().addMenu("File")
         for label,key,slot in [("New project…","Ctrl+N",self.new_project),("Open image…","Ctrl+O",self.open_image),("Load project…","Ctrl+Shift+O",self.open_project),("Save project","Ctrl+S",self.save_project),("Save project as…","Ctrl+Shift+S",self.save_project_as),("Reset workspace",None,self.reset_workspace),("Export STLs…","Ctrl+E",self.export_stls)]:
@@ -540,19 +656,22 @@ class MainWindow(QMainWindow):
         box=QDoubleSpinBox(); box.setRange(lo,hi); box.setDecimals(2); box.setValue(value); box.setSuffix(suffix); box.valueChanged.connect(self.settings_changed); return box
     def toggle_layer_settings(self,expanded):
         self.layer_settings_content.setVisible(expanded)
-        self.layer_settings_toggle.setText(("▾" if expanded else "▸")+"  LAYER SETTINGS")
+        self.layer_settings_toggle.setText(("▾" if expanded else "▸")+"  Layer settings")
     def apply_all_layers_toggled(self,checked):
         if not self.project:return
         self.selected_name.setText("All layers" if checked else self.project.layers[self.current_layer_index()].name)
         if checked:self.settings_changed()
     def toggle_project_settings(self,expanded):
         self.project_settings_content.setVisible(expanded)
-        self.project_settings_toggle.setText(("▾" if expanded else "▸")+"  PROJECT")
+        self.project_settings_toggle.setText(("▾" if expanded else "▸")+"  Project")
     def toggle_segments(self,expanded):
         self.segments_content.setVisible(expanded)
-        self.segments_toggle.setText(("▾" if expanded else "▸")+"  SEGMENTS")
+        self.segments_toggle.setText(("▾" if expanded else "▸")+"  Segments")
     def _set_enabled(self,enabled):
-        for w in (self.save_btn,self.export_btn,self.layers,self.source_images,self.add_source_button,self.remove_source_button,self.segments,self.floating_parts_button,self.delete_floating_parts_button,self.full_mask_button,self.clear_layer_button,self.ai_quality,self.minimum_segment_area,self.minimum_print_width,self.ai_button,self.depth_separation,self.auto_layer_button,self.fast_layer_button,self.optimize,self.add_connectors_button,self.view_box,self.crop_button,self.scale_image_button,self.fit_image_button,self.aspect_box,self.tool_box,self.brush,self.subtract_button,self.add_layer_button,self.fill_gaps_button,self.wand_inverse,self.mode,self.min_t,self.max_t,self.mu,self.gamma,self.apply_settings_to_all,self.transform_x,self.transform_y,self.transform_scale_x,self.transform_scale_y,self.transform_rotation,self.width_mm,self.mesh_res,self.print_smoothing,self.structure,self.backing,self.frame_width,self.frame_thickness): w.setEnabled(enabled)
+        for w in (self.zoom_tools,self.view_tabs,self.compare_button,self.save_btn,self.export_btn,self.layers,self.source_images,self.add_source_button,self.remove_source_button,self.segments,self.floating_parts_button,self.delete_floating_parts_button,self.full_mask_button,self.clear_layer_button,self.ai_quality,self.minimum_segment_area,self.minimum_print_width,self.ai_button,self.depth_separation,self.auto_layer_button,self.fast_layer_button,self.add_connectors_button,self.view_box,self.crop_button,self.scale_image_button,self.fit_image_button,self.aspect_box,self.tool_box,self.brush,self.subtract_button,self.add_layer_button,self.fill_gaps_button,self.wand_inverse,self.mode,self.min_t,self.max_t,self.mu,self.gamma,self.apply_settings_to_all,self.transform_x,self.transform_y,self.transform_scale_x,self.transform_scale_y,self.transform_rotation,self.width_mm,self.mesh_res,self.print_smoothing,self.structure,self.backing,self.frame_width,self.frame_thickness): w.setEnabled(enabled)
+        if not enabled:
+            self.compare_button.setChecked(False)
+            self.zoom_reset.setText("100%")
         if enabled and self.project:self.remove_source_button.setEnabled(len(self.project.sources)>1)
         self._update_segment_actions()
         self._update_history_actions()
@@ -586,8 +705,14 @@ class MainWindow(QMainWindow):
     def _populate_source_images(self):
         self.source_images.blockSignals(True);self.source_images.clear()
         if self.project:
-            for i,source in enumerate(self.project.sources):self.source_images.addItem(f"{i+1}. {source.name}  ·  {len(source.segment_masks)} segments")
+            for source in self.project.sources:
+                thumb = array_pixmap(source.image).scaled(64,50,Qt.KeepAspectRatio,Qt.SmoothTransformation)
+                count = len(source.segment_masks)
+                item = QListWidgetItem(QIcon(thumb),f"{source.name}\n{count} segment{'s' if count != 1 else ''}")
+                item.setToolTip(source.name)
+                self.source_images.addItem(item)
             self.source_images.setCurrentRow(self.project.active_source_index)
+        self.source_images.setFixedHeight(80 if self.source_images.count() < 2 else 154)
         self.source_images.blockSignals(False)
         self.remove_source_button.setEnabled(bool(self.project and len(self.project.sources)>1))
     def select_source_image(self,index):
@@ -614,9 +739,12 @@ class MainWindow(QMainWindow):
         self.width_mm.setValue(project.width_mm); self.mesh_res.setValue(project.mesh_resolution_mm); self.print_smoothing.setValue(project.print_smoothing_mm); self.structure.setCurrentIndex({"hidden_bridges":0,"backing":1,"bridges":2}.get(project.structure_mode,0)); self.backing.setValue(project.backing_thickness_mm);self.frame_width.setValue(project.frame_width_mm);self.frame_thickness.setValue(project.frame_thickness_mm)
         for widget in blocked:widget.blockSignals(False)
         for i,layer in enumerate(project.layers):
-            item=QListWidgetItem(f"{layer.name}  ·  {layer.mode.value.title()}");item.setData(Qt.UserRole+1,layer.fuse_with_next);item.setData(Qt.UserRole+2,i<len(project.layers)-1);item.setToolTip("Click the link between cards to merge or separate physical output layers");item.setTextAlignment(Qt.AlignHCenter);item.setSizeHint(QSize(134,142));self.layers.addItem(item)
-        add_item=QListWidgetItem(QIcon(array_pixmap(checkerboard((102,112)))),"＋  Add layer");add_item.setData(Qt.UserRole,"add");add_item.setTextAlignment(Qt.AlignHCenter);add_item.setSizeHint(QSize(134,142));add_item.setFlags(Qt.ItemIsEnabled);self.layers.addItem(add_item)
+            item=QListWidgetItem(f"{layer.name}\n{layer.mode.value.title()}");item.setData(Qt.UserRole+1,layer.fuse_with_next);item.setData(Qt.UserRole+2,i<len(project.layers)-1);item.setToolTip("Click the link between cards to merge or separate physical output layers");item.setSizeHint(QSize(0,72));self.layers.addItem(item)
+        add_item=QListWidgetItem("＋  Add layer");add_item.setData(Qt.UserRole,"add");add_item.setTextAlignment(Qt.AlignCenter);add_item.setSizeHint(QSize(0,38));add_item.setFlags(Qt.ItemIsEnabled);self.layers.addItem(add_item)
         self._populate_segments()
+        if reset_history:
+            self.segments_toggle.setChecked(bool(project.segment_masks))
+            self.statusBar().showMessage(f"Editing {project.active_source.name}")
         self.layers.setCurrentRow(0);self.canvas_stack.setCurrentIndex(1); self._set_enabled(True); self.refresh();self._update_history_actions()
     def add_layer(self):
         if not self.project:return
@@ -651,7 +779,7 @@ class MainWindow(QMainWindow):
     def reset_workspace(self):
         if self.project and QMessageBox.question(self,"Reset workspace","Clear the current project and start with an empty workspace?",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
         self.autosave_timer.stop();self.canvas.set_crop_mode(False);self.crop_button.setText("Crop");self.project=None;self.project_path=None;self.connector_cache.invalidate();self.hovered_segment=-1
-        self.undo_stack.clear();self.redo_stack.clear();self.layers.clear();self.segments.clear();self.canvas.clear();self.illustration.clear();self.layer_heading.setText("LAYERS");self.canvas_stack.setCurrentIndex(0);self.stage_title.setText("Canvas");self.stage_meta.setText("No image loaded");self.selected_name.setText("Selected layer");self._set_enabled(False)
+        self.undo_stack.clear();self.redo_stack.clear();self.layers.clear();self.segments.clear();self.canvas.clear();self.illustration.clear();self.layer_heading.setText("Layers");self.canvas_stack.setCurrentIndex(0);self.source_images.clear();self.stage_title.setText("Canvas");self.stage_meta.setText("No image loaded");self.selected_name.setText("Selected layer");self._set_enabled(False)
         try:self.session_path.unlink(missing_ok=True)
         except OSError:pass
         self.statusBar().showMessage("Workspace reset — choose an image to create a new project")
@@ -708,7 +836,7 @@ class MainWindow(QMainWindow):
         material=copy.deepcopy(self.project.layers[self.current_layer_index()].material);material.minimum_mm=minimum;material.maximum_mm=maximum;material.attenuation_per_mm=self.mu.value();material.gamma=self.gamma.value()
         indices=self.project.update_layer_settings(self.current_layer_index(),mode,material,self.apply_settings_to_all.isChecked())
         for i in indices:
-            layer=self.project.layers[i];self.layers.item(i).setText(f"{layer.name}  ·  {layer.mode.value.title()}")
+            layer=self.project.layers[i];self.layers.item(i).setText(f"{layer.name}\n{layer.mode.value.title()}")
         self.project.width_mm=self.width_mm.value();self.project.mesh_resolution_mm=self.mesh_res.value();self.project.print_smoothing_mm=self.print_smoothing.value();self.project.structure_mode=("hidden_bridges","backing","bridges")[self.structure.currentIndex()];self.project.backing_thickness_mm=self.backing.value();self.project.frame_width_mm=self.frame_width.value();self.project.frame_thickness_mm=self.frame_thickness.value()
         if connector_settings!=(self.project.width_mm,self.project.structure_mode,self.project.frame_width_mm):self.connector_cache.invalidate()
         self.refresh();self._schedule_session_save()
@@ -1004,7 +1132,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Colors split into layers locally");self._schedule_session_save()
     def _update_layer_previews(self):
         if not self.project:return
-        count=len(self.project.layers);current=max(0,self.layers.currentRow());self.layer_heading.setText(f"LAYERS ({current+1}/{count})")
+        count=len(self.project.layers);current=max(0,self.layers.currentRow());self.layer_heading.setText(f"Layers ({current+1}/{count})")
         composite=checkerboard(self.project.image.shape[:2])
         for i in reversed(range(count)):
             layer=self.project.layers[i];color=LAYER_PREVIEW_COLORS[i%len(LAYER_PREVIEW_COLORS)];output_mask=self.project.output_mask(i)
@@ -1078,7 +1206,7 @@ class MainWindow(QMainWindow):
         if layer_index is not None and self.canvas.tool_mode=="transform":
             ys,xs=np.where(self.project.output_mask(layer_index))
             if len(xs):bounds=(xs.min()/w,ys.min()/h,(xs.max()-xs.min()+1)/w,(ys.max()-ys.min()+1)/h)
-        self.canvas.set_transform_bounds(bounds);self.stage_title.setText(title);self.stage_meta.setText(f"{w} × {h} px  ·  {self.project.width_mm:.0f} × {self.project.height_mm:.0f} mm");self.canvas.set_source_pixmap(array_pixmap(array))
+        self.canvas.set_transform_bounds(bounds);self.stage_title.setText(title);self.stage_title.setToolTip(title);self.stage_meta.setText(f"{w} × {h} px  ·  {self.project.width_mm:.0f} × {self.project.height_mm:.0f} mm");self.canvas.set_source_pixmap(array_pixmap(array))
     def resizeEvent(self,event):super().resizeEvent(event);self.refresh()
     def paint_mask(self,xi,yi,erase):
         if self.view == "Print detail":
@@ -1125,9 +1253,6 @@ class MainWindow(QMainWindow):
             if row is None:return
             self.project.prepare_layer_for_source(row,self.project.active_source_index);mask=self.project.layers[row].mask;mask[region]=not inverse;self.connector_cache.invalidate();target=self.project.layers[row].name;self._update_layer_previews()
         action="Removed" if inverse else "Selected";self.statusBar().showMessage(f"{action} {int(region.sum()):,} connected pixels in {target}");self.refresh();self._schedule_session_save()
-    def run_optimize(self):
-        if self.project:
-            self.record_history();count=optimize_rear_openings(self.project,max(0,self.layers.currentRow()));self.connector_cache.invalidate();self._update_layer_previews();self.view_box.setCurrentText("Backlit preview");self.statusBar().showMessage(f"Opened {count:,} rear-layer pixels");self._schedule_session_save()
     def run_ai(self):
         if not self.project:return
         self.ai_button.setEnabled(False);self.ai_button.setText("Loading local models…")
@@ -1135,7 +1260,7 @@ class MainWindow(QMainWindow):
         self._ai_thread=QThread(self);self._ai_worker=AIWorker(self.project.image.copy(),len(self.project.layers),None,quality,self.minimum_segment_area.value());self._ai_worker.moveToThread(self._ai_thread);self._ai_thread.started.connect(self._ai_worker.run);self._ai_worker.progress.connect(self._ai_progress);self._ai_worker.finished.connect(self._ai_finished);self._ai_worker.failed.connect(self._ai_failed);self._ai_worker.finished.connect(self._ai_thread.quit);self._ai_worker.failed.connect(self._ai_thread.quit);self._ai_thread.start()
     def _ai_progress(self,message):self.statusBar().showMessage(message);self.ai_button.setText(message.replace("…",""))
     def _ai_finished(self,depth,segments):
-        self.record_history();self.project.depth_map=np.asarray(depth,dtype=np.float32);self.project.segment_masks=[np.asarray(mask,dtype=bool) for mask in segments];self.project._store_active_source();self._populate_source_images();self._populate_segments();self.ai_button.setEnabled(True);self.ai_button.setText("◉  Segment image");self.view_box.setCurrentText("Segmentations");self.refresh();self.statusBar().showMessage("Segmentation complete — cached for this source image");self._schedule_session_save()
+        self.record_history();self.project.depth_map=np.asarray(depth,dtype=np.float32);self.project.segment_masks=[np.asarray(mask,dtype=bool) for mask in segments];self.project._store_active_source();self._populate_source_images();self._populate_segments();self.segments_toggle.setChecked(bool(segments));self.ai_button.setEnabled(True);self.ai_button.setText("◉  Segment image");self.view_box.setCurrentText("Segmentations");self.refresh();self.statusBar().showMessage("Segmentation complete — cached for this source image");self._schedule_session_save()
         if not segments:QMessageBox.information(self,"No segments found","No object segments passed the current quality thresholds. Try another quality setting or use the existing layer-mask brush tools.")
     def _ai_failed(self,message):
         self.ai_button.setEnabled(True);self.ai_button.setText("◉  Segment image");QMessageBox.critical(self,"Local AI unavailable",message);self.statusBar().showMessage("AI segmentation failed; manual editing is still available")
