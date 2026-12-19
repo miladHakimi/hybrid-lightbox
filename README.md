@@ -139,6 +139,8 @@ lightbox-cli project-validate project.hbox
 lightbox-cli project-export project.hbox -o final --dimensions 109 144 2.65
 ```
 
+Select **Print face down** in **Export STLs** or pass `--face-down` to `project-export`, `generate`, or `batch`. Each STL is mirrored left to right with its flat front on the bed and relief facing up. Print without mirroring again in the slicer. Flip each printed piece left to right and assemble in the original layer order. The project and PNG previews stay in viewing orientation.
+
 Run `lightbox-cli project-edit --help` for the complete operation and option list. Project edits are written back to the supplied `.hbox` file.
 
 ## Tests

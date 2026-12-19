@@ -29,6 +29,29 @@ def scale_mesh_to_dimensions(triangles: np.ndarray, width_mm: float,
     return (triangles-minimum)*(dimensions/extent)
 
 
+def _splits_component(mask: np.ndarray, reduced: np.ndarray) -> bool:
+    """Check whether two reduced islands came from the same connected shape."""
+    if not reduced.any() or reduced.all():
+        return False
+    islands = connected_components(reduced)
+    if len(islands) < 2:
+        return False
+    # Sample component IDs exactly as the mask was sampled. Comparing counts
+    # alone misses a split when another small feature disappears or merges.
+    labels = np.zeros(mask.shape, dtype=np.int32)
+    for label, points in enumerate(connected_components(mask), start=1):
+        labels[points[:, 0], points[:, 1]] = label
+    sampled = np.asarray(Image.fromarray(labels).resize(
+        reduced.shape[::-1], Image.Resampling.NEAREST))
+    seen = set()
+    for points in islands:
+        origins = np.unique(sampled[points[:, 0], points[:, 1]])
+        if not seen.isdisjoint(origins):
+            return True
+        seen.update(origins)
+    return False
+
+
 def mesh_inputs(project: Project, mask: np.ndarray, heights: np.ndarray) -> tuple[np.ndarray,np.ndarray,float]:
     """Resample image-space data to a physical mesh grid independent of AI resolution."""
     source_h,source_w=mask.shape
@@ -44,6 +67,9 @@ def mesh_inputs(project: Project, mask: np.ndarray, heights: np.ndarray) -> tupl
     target_h=max(2,round(source_h*target_w/source_w))
     if (target_h,target_w)==mask.shape:return mask,heights,project.width_mm/target_w
     resized_mask=np.asarray(Image.fromarray(mask.astype(np.uint8)*255).resize((target_w,target_h),Image.Resampling.NEAREST))>0
+    # Never route structural bridges to islands created by mesh sampling.
+    if _splits_component(mask, resized_mask):
+        return mask, heights, project.width_mm / source_w
     resized_heights=np.asarray(Image.fromarray(heights.astype(np.float32),mode="F").resize((target_w,target_h),Image.Resampling.BILINEAR),dtype=np.float32)
     # Bilinear sampling blends zero-height background into the edge of a
     # printable mask. Without restoring the material floor, boundary cells can
@@ -78,7 +104,8 @@ def reinforce_connectors(base_mask: np.ndarray, structural_mask: np.ndarray,
 
 def export(project: Project, output: Path, minimum_feature_area_mm2: float = 0.0,
            maximum_hole_area_mm2: float = 0.0,
-           dimensions_mm: tuple[float,float,float] | None = None) -> list[Path]:
+           dimensions_mm: tuple[float,float,float] | None = None, *,
+           face_down: bool = False) -> list[Path]:
     output.mkdir(parents=True, exist_ok=True); paths=[];structural_masks=[]
     project.save(output / "project.hbox")
     cleaned_masks=[remove_small_features(project.output_mask(i),project.pixel_mm,minimum_feature_area_mm2,maximum_hole_area_mm2)
@@ -113,6 +140,12 @@ def export(project: Project, output: Path, minimum_feature_area_mm2: float = 0.0
         tris=voxel_surface(mask, heights, pixel_mm)
         if dimensions_mm is not None:
             tris=scale_mesh_to_dimensions(tris,*dimensions_mm)
+        if face_down and len(tris):
+            # Keep the flat face at Z=0. Reflection reverses handedness, so
+            # reverse triangle winding before the writer computes normals.
+            x = tris[:, :, 0]
+            x[:] = (x.min() + x.max()) - x
+            tris = tris[:, ::-1, :]
         path=output/f"layer_{i+1}.stl"; write_binary_stl(path,tris,f"layer_{i+1}"); paths.append(path)
         structural_masks.append(mask)
     Image.fromarray(preview_u8(project)).save(output/"backlit_preview.png")
@@ -205,7 +238,7 @@ def generate_one(image: Path, output: Path, width: float, optimize: bool,
                  minimum_feature_area: float = 0.0,
                  maximum_hole_area: float = 0.0,
                  minimum_segment_area: int = 100,
-                 print_smoothing: float = 0.0) -> dict:
+                 print_smoothing: float = 0.0, face_down: bool = False) -> dict:
     project = Project.from_image(image, size=image_resolution, layer_count=layers); project.width_mm = width; project.mesh_resolution_mm=mesh_resolution; project.structure_mode=structure; project.backing_thickness_mm=backing_thickness; project.frame_width_mm=frame_width; project.frame_thickness_mm=frame_thickness; project.print_smoothing_mm=print_smoothing
     backend = "luminance"
     if ai:
@@ -216,7 +249,7 @@ def generate_one(image: Path, output: Path, width: float, optimize: bool,
         apply_ai_decomposition(project, depth, masks); backend = "depth-anything-v2+sam2" if segment else "depth-anything-v2"
     opened = optimize_rear_openings(project) if optimize else 0
     output.mkdir(parents=True, exist_ok=True)
-    paths = export(project, output, minimum_feature_area, maximum_hole_area); report = inspect(project, minimum_feature_area, maximum_hole_area)
+    paths = export(project, output, minimum_feature_area, maximum_hole_area, face_down=face_down); report = inspect(project, minimum_feature_area, maximum_hole_area)
     report.update({"source": str(image), "output": str(output), "decomposition": backend, "rear_pixels_opened": opened,
                    "exports": [str(path) for path in paths]})
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -360,7 +393,13 @@ def add_project_commands(sub) -> None:
     edit.add_argument("--x",type=float);edit.add_argument("--y",type=float);edit.add_argument("--scale-x",type=float);edit.add_argument("--scale-y",type=float);edit.add_argument("--rotation",type=float);edit.add_argument("--overlap",type=int,default=0);edit.add_argument("--crop",type=int,nargs=4,metavar=("LEFT","TOP","RIGHT","BOTTOM"));edit.add_argument("--minimum-width",type=float,default=.4)
     edit.add_argument("--width",type=float);edit.add_argument("--mesh-resolution",type=float);edit.add_argument("--print-smoothing",type=float);edit.add_argument("--structure",choices=("hidden_bridges","backing","bridges"));edit.add_argument("--backing-thickness",type=float);edit.add_argument("--frame-width",type=float);edit.add_argument("--frame-thickness",type=float)
     project_export=sub.add_parser("project-export",help="export an existing .hbox project");project_export.add_argument("project",type=Path);project_export.add_argument("-o","--output",type=Path,required=True);project_export.add_argument("--dimensions",type=float,nargs=3,metavar=("WIDTH","HEIGHT","DEPTH"));project_export.add_argument("--min-feature-area",type=float,default=0);project_export.add_argument("--max-hole-area",type=float,default=0)
+    add_face_down_option(project_export)
     validate=sub.add_parser("project-validate",help="print JSON diagnostics for an existing .hbox project");validate.add_argument("project",type=Path);validate.add_argument("--min-feature-area",type=float,default=0);validate.add_argument("--max-hole-area",type=float,default=0)
+
+
+def add_face_down_option(parser):
+    parser.add_argument("--face-down", action="store_true",
+                        help="mirror each STL for printing the flat front against the bed")
 
 
 def main(argv=None):
@@ -370,6 +409,8 @@ def main(argv=None):
     one=sub.add_parser("generate",help="generate one image"); one.add_argument("image",type=Path); one.add_argument("-o","--output",type=Path,default=Path("demo_output"))
     batch=sub.add_parser("batch",help="recursively process all supported images in a folder"); batch.add_argument("input",type=Path); batch.add_argument("-o","--output",type=Path,default=Path("batch_output"))
     check=sub.add_parser("inspect",help="analyze one image without writing geometry"); check.add_argument("image",type=Path)
+    for parser in (one,batch):
+        add_face_down_option(parser)
     for parser in (one,batch,check):
         parser.add_argument("--width",type=float,default=120.0); parser.add_argument("--optimize",action="store_true")
         parser.add_argument("--ai",action="store_true",help="use local Depth Anything V2 and SAM 2")
@@ -395,7 +436,7 @@ def main(argv=None):
     if a.command=="project-validate":
         report=inspect(Project.load(a.project),a.min_feature_area,a.max_hole_area);print(json.dumps(report,indent=2));return 0 if report["valid"] else 2
     if a.command=="project-export":
-        paths=export(Project.load(a.project),a.output,a.min_feature_area,a.max_hole_area,tuple(a.dimensions) if a.dimensions else None)
+        paths=export(Project.load(a.project),a.output,a.min_feature_area,a.max_hole_area,tuple(a.dimensions) if a.dimensions else None,face_down=a.face_down)
         print(json.dumps({"project":str(a.project),"exports":[str(path) for path in paths]},indent=2));return 0
     if a.command=="inspect":
         project=Project.from_image(a.image,size=a.image_resolution,layer_count=a.layers); project.width_mm=a.width; project.mesh_resolution_mm=a.mesh_resolution; project.structure_mode=a.structure; project.backing_thickness_mm=a.backing_thickness; project.frame_width_mm=a.frame_width; project.frame_thickness_mm=a.frame_thickness; project.print_smoothing_mm=a.print_smoothing
@@ -406,14 +447,14 @@ def main(argv=None):
         if a.optimize: optimize_rear_openings(project)
         print(json.dumps(inspect(project,a.min_feature_area,a.max_hole_area),indent=2)); return 0
     if a.command=="generate":
-        report=generate_one(a.image,a.output,a.width,a.optimize,a.ai,not a.depth_only,a.sam_points,a.layers,a.image_resolution,a.mesh_resolution,a.structure,a.backing_thickness,a.frame_width,a.frame_thickness,a.segmentation_quality,a.min_feature_area,a.max_hole_area,a.min_segment_area,a.print_smoothing); print(json.dumps(report,indent=2)); return 0 if report["valid"] else 2
+        report=generate_one(a.image,a.output,a.width,a.optimize,a.ai,not a.depth_only,a.sam_points,a.layers,a.image_resolution,a.mesh_resolution,a.structure,a.backing_thickness,a.frame_width,a.frame_thickness,a.segmentation_quality,a.min_feature_area,a.max_hole_area,a.min_segment_area,a.print_smoothing,face_down=a.face_down); print(json.dumps(report,indent=2)); return 0 if report["valid"] else 2
     images=discover_images(a.input)
     if not images: p.error(f"no JPEG, PNG, or WebP images found in {a.input}")
     reports=[]
     for image in images:
         relative=image.relative_to(a.input) if a.input.is_dir() else Path(image.name)
         target=a.output/relative.with_suffix("")
-        try: reports.append(generate_one(image,target,a.width,a.optimize,a.ai,not a.depth_only,a.sam_points,a.layers,a.image_resolution,a.mesh_resolution,a.structure,a.backing_thickness,a.frame_width,a.frame_thickness,a.segmentation_quality,a.min_feature_area,a.max_hole_area,a.min_segment_area,a.print_smoothing))
+        try: reports.append(generate_one(image,target,a.width,a.optimize,a.ai,not a.depth_only,a.sam_points,a.layers,a.image_resolution,a.mesh_resolution,a.structure,a.backing_thickness,a.frame_width,a.frame_thickness,a.segmentation_quality,a.min_feature_area,a.max_hole_area,a.min_segment_area,a.print_smoothing,face_down=a.face_down))
         except Exception as exc: reports.append({"source":str(image),"output":str(target),"valid":False,"error":str(exc)})
     summary={"input":str(a.input),"output":str(a.output),"images":len(images),"passed":sum(bool(x.get("valid")) for x in reports),"failed":sum(not bool(x.get("valid")) for x in reports),"results":reports}
     a.output.mkdir(parents=True,exist_ok=True); (a.output/"batch_report.json").write_text(json.dumps(summary,indent=2)+"\n",encoding="utf-8")

@@ -122,13 +122,31 @@ class Project:
         if not self.sources:
             self.sources = [SourceImage("Image 1", self.image, self.segment_masks, self.depth_map)]
         self.active_source_index = min(max(0, self.active_source_index), len(self.sources) - 1)
-        canvas_shape = self.sources[0].image.shape[:2]
+        for source in self.sources:
+            for i, mask in enumerate(source.segment_masks):
+                source.segment_masks[i] = self._fit_mask(mask, source.image.shape[:2])
         for layer in self.layers:
-            if layer.output_additions is None:
-                layer.output_additions = np.zeros(canvas_shape, dtype=bool)
-            if layer.output_subtractions is None:
-                layer.output_subtractions = np.zeros(canvas_shape, dtype=bool)
+            self._align_layer_masks(layer)
         self._load_active_source()
+
+    @staticmethod
+    def _fit_mask(mask: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+        """Recover a mask saved at another resolution without blending its edges."""
+        if mask.shape == shape:
+            return mask
+        height, width = shape
+        resized = Image.fromarray(mask.astype(bool)).resize((width, height), Image.Resampling.NEAREST)
+        return np.array(resized, dtype=bool)
+
+    def _align_layer_masks(self, layer: Layer) -> None:
+        shape = self.sources[0].image.shape[:2]
+        layer.mask = self._fit_mask(layer.mask, shape)
+        for name in ("output_additions", "output_subtractions"):
+            mask = getattr(layer, name)
+            if mask is None:
+                setattr(layer, name, np.zeros(shape, dtype=bool))
+            elif mask.shape != shape:
+                setattr(layer, name, self._fit_mask(mask, shape))
 
     @property
     def active_source(self) -> SourceImage:
@@ -356,6 +374,8 @@ class Project:
         if not 0 <= target < len(self.layers): raise IndexError("Target layer index is out of range")
         if not 0 <= source < len(self.layers): raise IndexError("Source layer index is out of range")
         if target == source: raise ValueError("A layer cannot be subtracted from itself")
+        self._align_layer_masks(self.layers[target])
+        self._align_layer_masks(self.layers[source])
         target_output = self.output_mask(target)
         overlap = target_output & self.output_mask(source)
         layer = self.layers[target]

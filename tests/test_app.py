@@ -383,3 +383,134 @@ def test_brush_patches_match_full_render_without_rebuilding_canvas():
     """)
     subprocess.run([sys.executable, "-c", script], check=True,
                    env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+
+
+def test_subtract_displays_cutout_with_mismatched_saved_masks():
+    pytest.importorskip("PySide6")
+    script = textwrap.dedent("""
+        import os
+        import numpy as np
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication, QInputDialog
+        from lightbox.app import MainWindow
+        from lightbox.model import Project, Layer
+
+        app = QApplication([])
+        MainWindow._restore_session = lambda self: None
+        window = MainWindow()
+        window._schedule_session_save = lambda: None
+        image = np.zeros((864, 16, 3), np.uint8)
+        old = np.ones((850, 16), bool)
+        cut = np.zeros_like(old)
+        cut[425:, 4:8] = True
+        target = Layer("Base", old, output_additions=np.zeros_like(old),
+                       output_subtractions=np.zeros_like(old))
+        cutter = Layer("Cut", cut, offset_x=2, output_additions=np.zeros_like(old),
+                       output_subtractions=np.zeros_like(old))
+        project = Project(image, [target, cutter])
+        window.set_project(project)
+        with patch.object(QInputDialog, "getItem", return_value=("Cut", True)):
+            window.subtract_layer()
+        assert window.view == "Selected mask"
+        expected = np.ones((864, 16), bool)
+        expected[432:, 6:10] = False
+        assert np.array_equal(project.output_mask(0), expected)
+        assert window.canvas.source_pixmap.toImage().pixelColor(7, 600).name() == "#12151b"
+        window.undo()
+        assert window.project.output_mask(0).all()
+        os._exit(0)
+    """)
+    subprocess.run([sys.executable, "-c", script], check=True,
+                   env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+
+
+def test_edit_after_adding_then_subtracting_layers():
+    pytest.importorskip("PySide6")
+    script = textwrap.dedent("""
+        import os
+        import numpy as np
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication, QInputDialog
+        from lightbox.app import MainWindow
+        from lightbox.model import Project, Layer
+
+        app = QApplication([])
+        MainWindow._restore_session = lambda self: None
+        window = MainWindow()
+        window._schedule_session_save = lambda: None
+        for offset in (0, 6):
+            blank = np.zeros((40, 40), bool)
+            cut = blank.copy()
+            cut[15:26, 15:26] = True
+            project = Project(np.zeros((40, 40, 3), np.uint8), [
+                Layer("Base", blank.copy(), offset_x=offset),
+                Layer("Fill", ~blank), Layer("Cut", cut)])
+            window.set_project(project)
+            with patch.object(QInputDialog, "getItem", side_effect=[
+                    ("Layer 2: Fill", True), ("Cut", True)]):
+                window.add_selected_layer()
+                window.subtract_layer()
+            window.brush.setValue(2)
+            assert not project.output_mask(0)[20, 20]
+            window.begin_brush_history()
+            window.paint_mask(5000, 5000, False)
+            window.finish_brush_edit()
+            result = project.output_mask(0)
+            assert result[20, 20] and not result[20, 24]
+            assert window.canvas.source_pixmap.toImage().pixelColor(20, 20).name() == "#8b6cff"
+            window.undo()
+            assert not window.project.output_mask(0)[20, 20]
+            window.redo()
+            assert window.project.output_mask(0)[20, 20]
+            window.paint_mask(5000, 5000, True)
+            assert not window.project.output_mask(0)[20, 20]
+            assert window.project.layers[1].mask.all()
+            assert np.array_equal(window.project.layers[2].mask, cut)
+            layer = window.project.layers[0]
+            layer.output_subtractions[:] = cut
+            window.tool_box.setCurrentText("Pen")
+            window.brush.setValue(1)
+            window.paint_mask(5000, 5000, False)
+            assert window.project.output_mask(0)[20, 20]
+            window.tool_box.setCurrentText("Brush")
+            window.view_box.setCurrentText("Selected mask")
+            window.paint_mask(5000, 5000, True)
+            assert not window.project.output_mask(0)[20, 20]
+            dot = blank.copy()
+            dot[20, 24-offset] = True
+            window.project.segment_masks = [dot]
+            window._populate_segments()
+            window.apply_segment("add")
+            assert window.project.output_mask(0)[20, 24]
+            assert not window.project.output_mask(0)[16, 16]
+            window.project.image[16, 16-offset] = 255
+            window.apply_wand((16-offset)*250, 4000, False)
+            assert window.project.output_mask(0)[16, 16]
+            assert not window.project.output_mask(0)[16, 17]
+        os._exit(0)
+    """)
+    subprocess.run([sys.executable, "-c", script], check=True,
+                   env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+
+
+def test_face_down_export_checkbox_is_opt_in():
+    pytest.importorskip("PySide6")
+    script = textwrap.dedent("""
+        from unittest.mock import patch
+        from lightbox import app
+        qt = app.QApplication([])
+        app.MainWindow._restore_session = lambda self: None
+        window = app.MainWindow()
+        window.project = object()
+        def accept(dialog):
+            assert not dialog.face_down.isChecked()
+            dialog.face_down.click()
+            return app.QDialog.Accepted
+        with patch.object(app.ExportDimensionsDialog, "exec", accept), \\
+             patch.object(app.QFileDialog, "getExistingDirectory", return_value="out"), \\
+             patch.object(app.QMessageBox, "information"), patch.object(app, "export", return_value=[]) as export:
+            window.export_stls()
+            assert export.call_args.kwargs["face_down"] is True
+    """)
+    subprocess.run([sys.executable, "-c", script], check=True,
+                   env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})

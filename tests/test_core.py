@@ -1078,3 +1078,57 @@ def test_scale_active_image_keeps_layer_mask_aligned():
     assert p.image.shape==(3,4,3)
     assert p.layers[0].mask.shape==(3,4)
     assert p.layers[0].mask.any()
+
+
+def test_face_down_export_mirrors_every_stl_and_preserves_normals(tmp_path):
+    mask = np.zeros((12, 16), bool)
+    mask[3:9, 2:6] = True
+    p = Project(np.zeros((12, 16, 3), np.uint8),
+                [Layer("Left", mask), Layer("Right", np.fliplr(mask).copy())])
+    normal = tmp_path / "normal"
+    flipped = tmp_path / "flipped"
+    paths = export(p, normal, dimensions_mm=(90, 60, 3))
+    assert cli.main(["project-export", str(normal / "project.hbox"), "-o", str(flipped),
+                     "--dimensions", "90", "60", "3", "--face-down"]) == 0
+    dtype = np.dtype([("n", "<f4", (3,)), ("v", "<f4", (3, 3)), ("attr", "<u2")])
+    for path in paths:
+        original = np.fromfile(path, dtype=dtype, offset=84)
+        printed = np.fromfile(flipped / path.name, dtype=dtype, offset=84)
+        vertices = printed["v"][:, ::-1]
+        assert vertices[:, :, 2].min() == 0
+        assert np.allclose(vertices[:, :, 0], 90 - original["v"][:, :, 0])
+        assert np.allclose(vertices[:, :, 1:], original["v"][:, :, 1:])
+        assert np.allclose(printed["n"], original["n"] * [-1, 1, 1], atol=1e-5)
+    for preview in normal.glob("*.png"):
+        assert preview.read_bytes() == (flipped / preview.name).read_bytes()
+
+
+def test_mesh_reduction_does_not_split_thin_branches_or_add_bridges():
+    p = project()
+    p.width_mm = 12
+    p.mesh_resolution_mm = 1
+    mask = np.zeros((24, 24), bool)
+    mask[4:, 3:6] = True
+    mask[4, 5:19] = True  # A one-pixel stem skipped by nearest sampling.
+    mask[3:8, 17:21] = True
+    heights = np.where(mask, .4, 0).astype(np.float32)
+    reduced = cli.resize_mask(mask, (12, 12))
+    assert len(connected_components(reduced)) == 2
+    mesh, depth, pixel = mesh_inputs(p, mask, heights)
+    assert np.array_equal(mesh, mask)
+    assert np.array_equal(depth, heights)
+    assert pixel == .5
+    structure = add_hidden_bridges(mesh, np.zeros_like(mesh), pixel, frame_width_mm=1)
+    assert np.array_equal(structure[2:-2, 2:-2], mask[2:-2, 2:-2])
+
+
+def test_mesh_reduction_keeps_grid_for_genuine_islands():
+    p = project()
+    p.width_mm = 12
+    p.mesh_resolution_mm = 1
+    mask = np.zeros((24, 24), bool)
+    mask[4:, 3:6] = True
+    mask[3:8, 17:21] = True
+    mesh, _, pixel = mesh_inputs(p, mask, mask.astype(np.float32))
+    assert mesh.shape == (12, 12) and pixel == 1
+    assert len(connected_components(mesh)) == 2

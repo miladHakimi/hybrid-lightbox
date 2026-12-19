@@ -102,6 +102,18 @@ def brush_source_indices(shape, dx, dy, sx, sy, angle):
     return transform_array(labels, dx, dy, sx, sy, angle, nearest=True) - 1
 
 
+def clear_conflicting_output(layer, region, erase):
+    """Map a source-space edit to the output overrides it supersedes."""
+    override = layer.output_additions if erase else layer.output_subtractions
+    if override is None or not override.any():
+        return
+    if has_transform(layer):
+        region = transform_array(region.astype(np.uint8), layer.offset_x, layer.offset_y,
+                                 layer.output_scale_x, layer.output_scale_y,
+                                 layer.rotation_degrees, nearest=True).astype(bool)
+    override[region] = False
+
+
 def layer_preview(mask,color):
     result=checkerboard(mask.shape);result[np.asarray(mask,bool)]=QColor(color).getRgb()[:3]
     return result
@@ -494,10 +506,14 @@ class KeybindingsDialog(QDialog):
 class ExportDimensionsDialog(QDialog):
     """Collect the shared physical size applied to every exported STL."""
     def __init__(self,parent=None):
-        super().__init__(parent);self.setWindowTitle("STL dimensions")
+        super().__init__(parent);self.setWindowTitle("Export STLs")
         layout=QVBoxLayout(self);layout.addWidget(QLabel("Enter the dimensions for each STL file."))
         form=QFormLayout();width,height,depth=DEFAULT_STL_DIMENSIONS_MM;self.width=self._dimension(width);self.height=self._dimension(height);self.depth=self._dimension(depth)
         form.addRow("Width",self.width);form.addRow("Height",self.height);form.addRow("Depth",self.depth);layout.addLayout(form)
+        self.face_down = QCheckBox("Print face down")
+        layout.addWidget(self.face_down)
+        hint = QLabel("Mirror each STL so the flat front prints against the bed.\nAfter printing, flip each layer left to right.", objectName="muted")
+        layout.addWidget(hint)
         buttons=QDialogButtonBox(QDialogButtonBox.Cancel|QDialogButtonBox.Ok);buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
     def _dimension(self,value):
         box=QDoubleSpinBox();box.setRange(.01,10000);box.setDecimals(2);box.setValue(value);box.setSuffix(" mm");return box
@@ -849,7 +865,7 @@ class MainWindow(QMainWindow):
         if dimensions.exec()!=QDialog.Accepted:return
         path=QFileDialog.getExistingDirectory(self,"Export aligned STL layers")
         if path:
-            try: paths=export(self.project,Path(path),dimensions_mm=dimensions.dimensions()); QMessageBox.information(self,"Export complete",f"Exported {len(paths)} STL files at {dimensions.width.value():g} × {dimensions.height.value():g} × {dimensions.depth.value():g} mm, plus a backlit preview and project.hbox.")
+            try: paths=export(self.project,Path(path),dimensions_mm=dimensions.dimensions(),face_down=dimensions.face_down.isChecked()); QMessageBox.information(self,"Export complete",f"Exported {len(paths)} STL files at {dimensions.width.value():g} × {dimensions.height.value():g} × {dimensions.depth.value():g} mm, plus a backlit preview and project.hbox.")
             except Exception as exc: QMessageBox.critical(self,"Export failed",str(exc))
     def refresh_controls(self,row):
         # The layer strip contains a final "Add layer" tile.  It can briefly
@@ -969,7 +985,7 @@ class MainWindow(QMainWindow):
         source=next(index for index,name in choices if name==selected)
         self.record_history();removed=self.project.subtract_layer(target,source)
         self.connector_cache.invalidate()
-        self.view_box.setCurrentText("Image");self._update_layer_previews();self.refresh();self._schedule_session_save()
+        self.view_box.setCurrentText("Selected mask");self._update_layer_previews();self.refresh();self._schedule_session_save()
         self.statusBar().showMessage(f"Subtracted {self.project.layers[source].name} from {self.project.layers[target].name} · removed {removed:,} pixels")
     def add_selected_layer(self):
         target=self.current_layer_index()
@@ -1131,6 +1147,7 @@ class MainWindow(QMainWindow):
         if operation=="replace":layer.mask=combined.copy()
         elif operation=="add":layer.mask|=combined
         else:layer.mask&=~combined
+        clear_conflicting_output(layer, combined, operation == "erase")
         self.connector_cache.invalidate()
         self.view_box.setCurrentText("Selected mask");self.statusBar().showMessage(f"{len(indices)} segment(s) applied to {layer.name}");self._update_layer_previews();self.refresh();self._schedule_session_save()
     def remove_thin_all_masks(self):
@@ -1320,6 +1337,8 @@ class MainWindow(QMainWindow):
             layer=self.project.layers[layer_index]
             if layer.output_additions is None:layer.output_additions=np.zeros((h,w),bool)
             paint_disk(layer.output_additions,x,y,self.brush.value(),not erase)
+            if not erase and layer.output_subtractions is not None:
+                paint_disk(layer.output_subtractions,x,y,self.brush.value(),False)
             self.connector_cache.invalidate();self.refresh();self._schedule_session_save();return
         if self.view in ("Segmentations","Layer segments"):
             layer_mask=self.project.layers[max(0,self.layers.currentRow())].mask if self.view=="Layer segments" else None
@@ -1343,6 +1362,17 @@ class MainWindow(QMainWindow):
                 rebound = self.project.prepare_layer_for_source(layer_index,self.project.active_source_index)
             if indices is None:
                 paint_disk(layer.mask,x,y,self.brush.value(),not erase)
+            # An earlier subtraction must not hide new paint, and independent
+            # output additions must not survive an explicit brush erase.
+            override = layer.output_additions if erase else layer.output_subtractions
+            if override is not None:
+                if indices is None and has_transform(layer):
+                    if override.any():
+                        region = np.zeros_like(layer.mask)
+                        paint_disk(region, x, y, self.brush.value(), True)
+                        clear_conflicting_output(layer, region, erase)
+                else:
+                    paint_disk(override, x, y, self.brush.value(), False)
             self.connector_cache.invalidate()
             if rebound:
                 self.refresh()
@@ -1368,7 +1398,7 @@ class MainWindow(QMainWindow):
         else:
             row=self.current_layer_index()
             if row is None:return
-            self.project.prepare_layer_for_source(row,self.project.active_source_index);mask=self.project.layers[row].mask;mask[region]=not inverse;self.connector_cache.invalidate();target=self.project.layers[row].name;self._update_layer_previews()
+            self.project.prepare_layer_for_source(row,self.project.active_source_index);mask=self.project.layers[row].mask;mask[region]=not inverse;clear_conflicting_output(self.project.layers[row], region, inverse);self.connector_cache.invalidate();target=self.project.layers[row].name;self._update_layer_previews()
         action="Removed" if inverse else "Selected";self.statusBar().showMessage(f"{action} {int(region.sum()):,} connected pixels in {target}");self.refresh();self._schedule_session_save()
     def run_ai(self):
         if not self.project:return
