@@ -6,37 +6,155 @@ import heapq
 import numpy as np
 
 
+def _rectangles(cells: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """Coalesce equal horizontal runs across consecutive rows."""
+    rectangles = []
+    active = {}
+    for y, row in enumerate(cells):
+        edges = np.flatnonzero(np.diff(row, prepend=False, append=False)).tolist()
+        current = {}
+        for left, right in zip(edges[::2], edges[1::2]):
+            key = left, right
+            current[key] = active.pop(key, y)
+        rectangles.extend((l, top, r, y) for (l, r), top in active.items())
+        active = current
+    rectangles.extend((l, top, r, len(cells)) for (l, r), top in active.items())
+    return rectangles
+
+
+def _mark_corners(points, rectangles):
+    if rectangles:
+        left, top, right, bottom = np.asarray(rectangles).T
+        for x in (left, right):
+            for y in (top, bottom):
+                points[y, x] = True
+
+
+def _flat_faces(rectangles, points, z):
+    """Share all edge splits with adjacent patches, including around holes."""
+    faces = []
+    for left, top, right, bottom in rectangles:
+        # Counterclockwise after converting image Y to print Y.
+        ring = [(left, bottom)]
+        if right-left > 1:
+            ring.extend((left+1+x, bottom) for x in np.flatnonzero(points[bottom, left+1:right]))
+        ring.append((right, bottom))
+        if bottom-top > 1:
+            ring.extend((right, top+1+y) for y in np.flatnonzero(points[top+1:bottom, right])[::-1])
+        ring.append((right, top))
+        if right-left > 1:
+            ring.extend((left+1+x, top) for x in np.flatnonzero(points[top, left+1:right])[::-1])
+        ring.append((left, top))
+        if bottom-top > 1:
+            ring.extend((left, top+1+y) for y in np.flatnonzero(points[top+1:bottom, left]))
+        height = 0 if z is None else z[top, left]
+        vertices = [(x, y, height) for x, y in ring]
+        if len(vertices) == 4:
+            a, b, c, d = vertices
+            faces.extend(((a, b, c), (a, c, d)))
+        else:
+            # An interior fan avoids zero-area triangles on collinear edges.
+            center = ((left+right)/2, (top+bottom)/2, height)
+            faces.extend((center, a, b) for a, b in zip(vertices, vertices[1:]+vertices[:1]))
+    return np.asarray(faces, dtype=np.float32).reshape(-1, 3, 3)
+
+
+def _relief_faces(varying, z):
+    """Keep the original diagonal and corner heights at every relief change."""
+    y, x = np.nonzero(varying)
+    faces = np.empty((len(x), 2, 3, 3), np.float32)
+    for i, (dx, dy) in enumerate(((0, 1), (1, 1), (1, 0), (0, 0))):
+        vertex = np.column_stack((x+dx, y+dy, z[y+dy, x+dx]))
+        if i < 3:
+            faces[:, 0, i] = vertex
+        if i != 1:
+            faces[:, 1, max(0, i-1)] = vertex
+    return faces.reshape(-1, 3, 3)
+
+
+def _walls(mask, corners, z):
+    """Join the two faces along straight boundary runs between shared vertices."""
+    faces = []
+    for vertical in (False, True):
+        cells = mask.T if vertical else mask
+        points = corners.T if vertical else corners
+        edges = np.diff(cells, axis=0, prepend=False, append=False)
+        for row, line in enumerate(edges):
+            stops = np.flatnonzero(points[row]).tolist()
+            for start, end in zip(stops, stops[1:]):
+                if not line[start]:
+                    continue
+                # Traverse the boundary with material on the left in print XY.
+                inside_after = row < len(cells) and cells[row, start]
+                if inside_after != vertical:
+                    start, end = end, start
+                x, y = (row, start) if vertical else (start, row)
+                u, v = (row, end) if vertical else (end, row)
+                a, b = (x, y, 0), (u, v, 0)
+                c, d = (u, v, z[v, u]), (x, y, z[y, x])
+                faces.extend(((a, b, c), (a, c, d)))
+    return np.asarray(faces, dtype=np.float32).reshape(-1, 3, 3)
+
+
+def _separate_diagonals(triangles, mask):
+    """Separate corner-only contacts that otherwise share a four-face edge."""
+    a, b, c, d = mask[:-1,:-1], mask[:-1,1:], mask[1:,:-1], mask[1:,1:]
+    touching = (a == d) & (b == c) & (a != b)
+    if not touching.any():
+        return
+    direction = np.zeros(np.add(mask.shape, 1), np.int8)
+    direction[1:-1, 1:-1][touching] = np.where(a[touching], 1, -1)
+    # Each incident triangle lies in one of the two occupied quadrants.
+    # Move its corner 1/1000 pixel into that quadrant on both faces and walls.
+    xy = triangles[:, :, :2]
+    for i in range(3):
+        x, y = xy[:, i].T.astype(np.int32)
+        slope = direction[y, x]
+        selected = np.flatnonzero((slope != 0) & (xy[:, i, 0] == x) & (xy[:, i, 1] == y))
+        delta = xy[selected].mean(axis=1) - xy[selected, i]
+        side = np.sign(delta[:, 0] + slope[selected]*delta[:, 1])
+        xy[selected, i, 0] += side * .001
+        xy[selected, i, 1] += side * slope[selected] * .001
+
+
 def voxel_surface(mask: np.ndarray, heights: np.ndarray, pixel_mm: float) -> np.ndarray:
-    """Triangulated surface of a mask extrusion with a continuous height field."""
+    """Extrude a pixel mask with compact planar faces and full-resolution relief."""
+    mask = np.asarray(mask, bool)
     h, w = mask.shape
-    tris: list[list[list[float]]] = []
-    def quad(a, b, c, d):
-        tris.extend([[a, b, c], [a, c, d]])
-    # Cell-centred image values are averaged onto grid vertices. This makes
-    # neighboring top facets share exact edges (no STL T-junctions).
-    vertex_z = np.zeros((h + 1, w + 1), dtype=np.float32)
-    vertex_n = np.zeros((h + 1, w + 1), dtype=np.int16)
-    for y, x in np.argwhere(mask):
-        for vy, vx in ((y,x),(y,x+1),(y+1,x),(y+1,x+1)):
-            vertex_z[vy,vx] += heights[y,x]; vertex_n[vy,vx] += 1
-    np.divide(vertex_z, vertex_n, out=vertex_z, where=vertex_n > 0)
-    for y, x in np.argwhere(mask):
-        x0, x1 = x * pixel_mm, (x + 1) * pixel_mm
-        # Flip image Y so exported layers keep visual orientation.
-        y0, y1 = (h - y - 1) * pixel_mm, (h - y) * pixel_mm
-        z00=float(vertex_z[y+1,x]); z10=float(vertex_z[y+1,x+1])
-        z11=float(vertex_z[y,x+1]); z01=float(vertex_z[y,x])
-        quad([x0,y0,z00],[x1,y0,z10],[x1,y1,z11],[x0,y1,z01])
-        quad([x0,y1,0],[x1,y1,0],[x1,y0,0],[x0,y0,0])
-        neighbors = [(-1,0,"top"),(1,0,"bottom"),(0,-1,"left"),(0,1,"right")]
-        for dy, dx, side in neighbors:
-            ny, nx = y + dy, x + dx
-            if 0 <= ny < h and 0 <= nx < w and mask[ny,nx]: continue
-            if side == "left": quad([x0,y0,0],[x0,y0,z00],[x0,y1,z01],[x0,y1,0])
-            elif side == "right": quad([x1,y1,0],[x1,y1,z11],[x1,y0,z10],[x1,y0,0])
-            elif side == "top": quad([x0,y1,0],[x0,y1,z01],[x1,y1,z11],[x1,y1,0])
-            else: quad([x1,y0,0],[x1,y0,z10],[x0,y0,z00],[x0,y0,0])
-    return np.asarray(tris, dtype=np.float32).reshape((-1, 3, 3))
+    z = np.zeros((h+1, w+1), np.float32)
+    count = np.zeros_like(z, np.uint8)
+    values = np.where(mask, heights, 0).astype(np.float32)
+    for dy in (1, 0):
+        for dx in (1, 0):
+            region = np.s_[dy:dy+h, dx:dx+w]
+            z[region] += values
+            count[region] += mask
+    np.divide(z, count, out=z, where=count > 0)
+    origin = z[:-1, :-1]
+    flat = mask & (origin == z[1:, :-1]) & (origin == z[:-1, 1:]) & (origin == z[1:, 1:])
+    varying = mask & ~flat
+    top = _rectangles(flat)
+    base = _rectangles(mask)
+    top_points = np.zeros_like(z, bool)
+    base_points = np.zeros_like(z, bool)
+    _mark_corners(top_points, top)
+    _mark_corners(base_points, base)
+    for dy in (0, 1):
+        for dx in (0, 1):
+            top_points[dy:dy+h, dx:dx+w] |= varying
+    boundary = (count > 0) & (count < 4) & (top_points | base_points)
+    top_points |= boundary
+    base_points |= boundary
+    triangles = np.concatenate((
+        _flat_faces(top, top_points, z),
+        _relief_faces(varying, z),
+        _flat_faces(base, base_points, None)[:, ::-1],
+        _walls(mask, boundary, z),
+    ))
+    _separate_diagonals(triangles, mask)
+    triangles[:, :, 1] = h - triangles[:, :, 1]
+    triangles[:, :, :2] *= pixel_mm
+    return triangles
 
 
 def _normal(tri: np.ndarray) -> np.ndarray:

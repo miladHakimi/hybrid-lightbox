@@ -39,6 +39,7 @@ An offline macOS-first Phase 1 prototype for turning an image into three aligned
 - Editable `.hbox` projects (a documented ZIP container with JSON, PNG, and NumPy masks).
 - Automatic workspace recovery after restarting the app, plus explicit Save, Load, New, and Reset actions.
 - One aligned, millimetre-scaled binary STL per layer and a PNG backlight preview. Watertightness is reported as a diagnostic but does not block export.
+- STL export automatically combines flat regions and straight walls into larger faces. Areas with changing relief retain their sampled heights and triangle diagonals. At corner-only contacts, vertices move inward by 0.001 grid cells per axis so two pieces do not share a non-manifold vertical edge.
 - Occlusion-aware bridges connect islands using short printable paths that preferentially sit behind foreground silhouettes. Optional solid-backing and legacy bridge modes remain available.
 - Every layer has a reinforced 1 mm outer border that is 3 mm thick by default.
 - Print smoothing rounds noisy mask/segment boundaries and softens abrupt thickness changes before STL generation (0.3 mm by default, with 0.1 mm thickness quantization).
