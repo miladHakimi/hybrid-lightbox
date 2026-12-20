@@ -1,7 +1,6 @@
 from __future__ import annotations
 import copy
 import math
-from functools import lru_cache
 import sys
 from pathlib import Path
 import numpy as np
@@ -14,7 +13,7 @@ from PySide6.QtWidgets import QInputDialog
 from .cli import DEFAULT_STL_DIMENSIONS_MM, export
 from .model import LayerMode, Project, magic_wand_region, transform_array
 from .optics import preview_u8
-from .view import ConnectorCache, automatic_view, brush_cursor_diameter, connector_view_preview, floating_parts, floating_parts_preview, image_view_preview, mask_outline, paint_disk, print_detail_preview, remove_floating_parts, source_image_preview, supports_drag_paint, valid_segment_indices, view_for_tool
+from .view import ConnectorCache, automatic_view, brush_cursor_diameter, connector_view_preview, floating_parts, hidden_floating_parts, floating_parts_preview, image_view_preview, mask_outline, paint_disk, print_detail_preview, remove_floating_parts, source_image_preview, supports_drag_paint, valid_segment_indices, view_for_tool
 from .keybindings import COMMANDS, DEFAULT_BINDINGS, KeybindingStore, dispatch_keybinding
 
 COLORS = ["#ff6b6b", "#f6bd60", "#59c3c3", "#7aa2ff", "#c77dff"]
@@ -91,15 +90,6 @@ def checkerboard(shape,cell=None):
 def has_transform(layer):
     return (layer.offset_x != 0 or layer.offset_y != 0 or layer.rotation_degrees != 0
             or layer.output_scale_x != 1 or layer.output_scale_y != 1)
-
-
-@lru_cache(maxsize=1)
-def brush_source_indices(shape, dx, dy, sx, sy, angle):
-    """Match Pillow's exact resize, rotated bounds and placement rounding."""
-    # Zero is padding outside the layer. Each other value identifies one
-    # source pixel, even when multiple output pixels sample that same point.
-    labels = np.arange(1, math.prod(shape) + 1, dtype=np.int32).reshape(shape)
-    return transform_array(labels, dx, dy, sx, sy, angle, nearest=True) - 1
 
 
 def clear_conflicting_output(layer, region, erase):
@@ -341,7 +331,7 @@ class Canvas(QLabel):
         self.setCursor(Qt.PointingHandCursor if self.tool_mode=="wand" else (Qt.OpenHandCursor if self.tool_mode=="transform" else Qt.ArrowCursor))
     def set_transform_bounds(self,bounds):
         self.transform_bounds=bounds
-        if self.tool_mode=="transform":self._rescale()
+
     def _transform_rect(self):
         if self.transform_bounds is None:return QRect()
         x,y,w,h=self.transform_bounds
@@ -353,14 +343,28 @@ class Canvas(QLabel):
     def set_crop_mode(self,enabled):
         self.crop_mode=enabled;self.crop_start=None;self.rubber_band.hide()
         self.setCursor(Qt.CrossCursor) if enabled else self._apply_tool_cursor()
+    def _drag_transform(self, point):
+        last = self.transform_last
+        if self.transform_drag_mode == "rotate":
+            current = self._rotation_angle(point)
+            self.transform_last = current
+            # Screen angles increase clockwise, Pillow rotates counterclockwise.
+            delta = (last - current + 180) % 360 - 180
+            if delta:
+                self.transform_dragged.emit("rotate", delta, 0)
+        else:
+            self.transform_last = point
+            delta = point - last
+            if not delta.isNull():
+                self.transform_dragged.emit(self.transform_drag_mode,
+                                            delta.x()/self.image_rect.width(),
+                                            delta.y()/self.image_rect.height())
+
     def mouseMoveEvent(self,e):
         if self.crop_mode and self.crop_start is not None:
             self.rubber_band.setGeometry(QRect(self.crop_start,self._crop_point(e)).normalized());return
         if self.transform_drag_mode and e.buttons()&Qt.LeftButton:
-            if self.transform_drag_mode=="rotate":
-                current=self._rotation_angle(e.position().toPoint());last=self.transform_last;delta=(current-last+180)%360-180;self.transform_last=current;self.transform_dragged.emit("rotate",delta,0);return
-            current=self._normalized_point(e.position().toPoint());last=self.transform_last;self.transform_last=current
-            if current and last:self.transform_dragged.emit(self.transform_drag_mode,current[0]-last[0],current[1]-last[1])
+            self._drag_transform(e.position().toPoint())
             return
         if self.press_position is not None and e.buttons()&Qt.LeftButton:
             if (e.position().toPoint()-self.press_origin).manhattanLength()>=QApplication.startDragDistance():
@@ -378,8 +382,8 @@ class Canvas(QLabel):
             rect=self._transform_rect();point=e.position().toPoint();resize_handle=QRect(rect.right()-12,rect.bottom()-12,24,24);rotation_handle=self._rotation_handle(rect)
             if rotation_handle.adjusted(-5,-5,5,5).contains(point):
                 self.transform_drag_mode="rotate";self.transform_center=rect.center();self.transform_last=self._rotation_angle(point);self.edit_started.emit();self.setCursor(Qt.CrossCursor);e.accept();return
-            if position and (resize_handle.contains(point) or rect.contains(point)):
-                self.transform_drag_mode="resize" if resize_handle.contains(point) else "move";self.transform_last=position;self.edit_started.emit();self.setCursor(Qt.SizeFDiagCursor if self.transform_drag_mode=="resize" else Qt.ClosedHandCursor);e.accept();return
+            if resize_handle.contains(point) or (position and rect.contains(point)):
+                self.transform_drag_mode="resize" if resize_handle.contains(point) else "move";self.transform_last=point;self.edit_started.emit();self.setCursor(Qt.SizeFDiagCursor if self.transform_drag_mode=="resize" else Qt.ClosedHandCursor);e.accept();return
         if position and self.tool_mode=="wand":
             inverse=self.wand_inverse or e.button()==Qt.RightButton
             self.wand_requested.emit(int(position[0]*10000),int(position[1]*10000),inverse);return
@@ -400,7 +404,12 @@ class Canvas(QLabel):
             a=self._normalized_point(start);b=self._normalized_point(end)
             self.crop_requested.emit(int(a[0]*10000),int(a[1]*10000),int(b[0]*10000),int(b[1]*10000));return
         if e.button()==Qt.LeftButton and self.transform_drag_mode:
-            self.transform_drag_mode=None;self.transform_last=None;self.transform_center=None;self.setCursor(Qt.OpenHandCursor);e.accept();return
+            self._drag_transform(e.position().toPoint())
+            self.transform_drag_mode=None;self.transform_last=None;self.transform_center=None
+            self.setCursor(Qt.OpenHandCursor)
+            self.edit_finished.emit()
+            e.accept()
+            return
         if e.button()==Qt.LeftButton:
             self.long_press_timer.stop()
             if self.long_press_fired:
@@ -908,18 +917,43 @@ class MainWindow(QMainWindow):
     def transform_changed(self,*_):
         index=self.current_layer_index()
         if self.project is None or index is None:return
-        layer=self.project.layers[index];layer.offset_x=self.transform_x.value();layer.offset_y=self.transform_y.value();layer.scale_x=self.transform_scale_x.value();layer.scale_y=self.transform_scale_y.value();layer.rotation_degrees=self.transform_rotation.value();self.connector_cache.invalidate();self._update_layer_previews();self.refresh();self._schedule_session_save()
+        layer=self.project.layers[index]
+        layer.apply_output_cuts(next_offset=(self.transform_x.value(), self.transform_y.value()))
+        if (layer.output_scale_x, layer.output_scale_y, layer.rotation_degrees) != (
+                self.transform_scale_x.value(), self.transform_scale_y.value(), self.transform_rotation.value()):
+            layer.output_subtractions.fill(False)
+        layer.offset_x=self.transform_x.value();layer.offset_y=self.transform_y.value();layer.scale_x=self.transform_scale_x.value();layer.scale_y=self.transform_scale_y.value();layer.rotation_degrees=self.transform_rotation.value();self.connector_cache.invalidate();self._update_layer_previews();self.refresh();self._schedule_session_save()
     def mouse_transform_layer(self,mode,dx,dy):
         if self.view == "Print detail":
             return
         index=self.current_layer_index()
         if self.project is None or index is None:return
         layer=self.project.layers[index];height,width=self.project.image.shape[:2]
+        old_x, old_y = layer.output_scale_x, layer.output_scale_y
         self.project.transform_layer(index,mode,dx if mode=="rotate" else dx*width,dy if mode=="rotate" else dy*height)
+        if mode == "resize" and layer.mask.any():
+            # Scale about the source selection's upper left, not the image center.
+            x = layer.mask.any(axis=0).argmax() - width/2
+            y = layer.mask.any(axis=1).argmax() - height/2
+            shift_x, shift_y = x*(old_x-layer.output_scale_x), y*(old_y-layer.output_scale_y)
+            angle = math.radians(layer.rotation_degrees)
+            layer.offset_x += math.cos(angle)*shift_x + math.sin(angle)*shift_y
+            layer.offset_y += -math.sin(angle)*shift_x + math.cos(angle)*shift_y
+        elif mode == "rotate" and self.canvas.transform_center is not None:
+            rect, pivot = self.canvas.image_rect, self.canvas.transform_center
+            x = layer.offset_x - ((pivot.x()-rect.left())/rect.width()-.5)*width
+            y = layer.offset_y - ((pivot.y()-rect.top())/rect.height()-.5)*height
+            angle = math.radians(dx)
+            layer.offset_x += (math.cos(angle)-1)*x + math.sin(angle)*y
+            layer.offset_y += -math.sin(angle)*x + (math.cos(angle)-1)*y
         self.connector_cache.invalidate()
         for widget,value in ((self.transform_x,layer.offset_x),(self.transform_y,layer.offset_y),(self.transform_scale_x,layer.output_scale_x),(self.transform_scale_y,layer.output_scale_y),(self.transform_rotation,layer.rotation_degrees)):
             widget.blockSignals(True);widget.setValue(value);widget.blockSignals(False)
-        self._update_layer_previews();self.refresh();self._schedule_session_save()
+        if self.canvas.transform_drag_mode:
+            self.autosave_timer.stop()
+            self.refresh()
+        else:
+            self._update_layer_previews();self.refresh();self._schedule_session_save()
     def set_view(self,view):
         self.view=view
         self.floating_parts_button.setVisible(view!="Floating parts")
@@ -937,14 +971,15 @@ class MainWindow(QMainWindow):
     def delete_floating_parts(self):
         layer_index=self.current_layer_index()
         if not self.project or layer_index is None:return
-        detached=floating_parts(self.project.output_mask(layer_index))
-        count=int(detached.sum())
-        if not count:
+        layer=self.project.layers[layer_index]
+        output=self.project.output_mask(layer_index)
+        detached=floating_parts(output)
+        hidden=hidden_floating_parts(layer, output, detached)
+        if not detached.any() and not hidden.any():
             self.statusBar().showMessage("No floating parts to delete")
             return
         self.record_history()
-        layer=self.project.layers[layer_index]
-        remove_floating_parts(self.project,layer_index)
+        count=remove_floating_parts(self.project,layer_index,selection=(detached,hidden))
         self.connector_cache.invalidate()
         self._update_layer_previews();self.refresh();self._schedule_session_save()
         self.statusBar().showMessage(f"Deleted {count:,} floating pixels from {layer.name}")
@@ -1218,7 +1253,7 @@ class MainWindow(QMainWindow):
             if layer_index is not None:
                 layer=self.project.layers[layer_index]
                 if layer.source_index==self.project.active_source_index:
-                    array=source_image_preview(array,layer.mask,layer.source_index,self.project.active_source_index);title=f"{self.project.active_source.name} — editing {layer.name}"
+                    array=source_image_preview(array,layer.source_overlay(),layer.source_index,self.project.active_source_index);title=f"{self.project.active_source.name} — editing {layer.name}"
                 else:title=f"{self.project.active_source.name} — no layer overlay"
         elif self.view=="Segmentations":
             array=self.project.adjusted_image().astype(np.float32)*.35
@@ -1257,10 +1292,14 @@ class MainWindow(QMainWindow):
             title = f"Below {width:g} mm · Orange = thin material · Cyan = narrow gaps"
         elif self.view=="Floating parts":
             if layer_index is None:return
-            array,detached=floating_parts_preview(self.project.output_mask(layer_index))
+            output=self.project.output_mask(layer_index)
+            array,detached=floating_parts_preview(output)
+            hidden=hidden_floating_parts(self.project.layers[layer_index], output, detached)
             count=int(detached.sum())
             title=(f"{self.project.layers[layer_index].name} — {count:,} floating pixel(s) highlighted"
                    if count else f"{self.project.layers[layer_index].name} — no floating parts")
+            if hidden.any():
+                title = f"{self.project.layers[layer_index].name} — {count:,} highlighted pixels · Delete also clears detached source fragments"
         else:
             if layer_index is None:return
             i=layer_index;mask=self.project.output_mask(i);array=np.zeros((*mask.shape,3),np.uint8);array[:]=[18,21,27];array[mask]=[139,108,255];title=f"{self.project.layers[i].name}  /  Layer {i+1}"
@@ -1275,14 +1314,14 @@ class MainWindow(QMainWindow):
         h,w=self.project.image.shape[:2]
         bounds=None
         if layer_index is not None and self.canvas.tool_mode=="transform":
-            ys,xs=np.where(self.project.output_mask(layer_index))
+            shown = mask if self.view == "Selected mask" else self.project.output_mask(layer_index)
+            xs = np.flatnonzero(shown.any(axis=0))
+            ys = np.flatnonzero(shown.any(axis=1))
             if len(xs):bounds=(xs.min()/w,ys.min()/h,(xs.max()-xs.min()+1)/w,(ys.max()-ys.min()+1)/h)
         self.canvas.set_transform_bounds(bounds);self.stage_title.setText(title);self.stage_title.setToolTip(title);self.stage_meta.setText(f"{w} × {h} px  ·  {self.project.width_mm:.0f} × {self.project.height_mm:.0f} mm");self.canvas.set_source_pixmap(array_pixmap(array))
     def resizeEvent(self,event):super().resizeEvent(event);self.refresh()
     def _paint_transformed_mask(self, layer, x, y, erase):
-        indices = brush_source_indices(layer.mask.shape, layer.offset_x, layer.offset_y,
-                                       layer.output_scale_x, layer.output_scale_y,
-                                       layer.rotation_degrees)
+        indices = layer.source_indices()
         radius = self.brush.value()
         left, top = max(0, x-radius), max(0, y-radius)
         area = indices[top:y+radius+1, left:x+radius+1]
@@ -1307,7 +1346,7 @@ class MainWindow(QMainWindow):
         if self.view == "Image":
             x0, y0 = max(0, left-1), max(0, top-1)
             region = np.s_[y0:bottom+1, x0:right+1]
-            overlay = source_image_preview(self._brush_source[region], layer.mask[region],
+            overlay = source_image_preview(self._brush_source[region], layer.source_overlay(region),
                                            layer.source_index, self.project.active_source_index)
             patch = overlay[top-y0:bottom-y0, left-x0:right-x0]
         else:
@@ -1384,7 +1423,10 @@ class MainWindow(QMainWindow):
 
     def finish_brush_edit(self):
         """Defer expensive thumbnails and the composite preview until mouse-up."""
-        if self.project:self._update_layer_previews()
+        if self.project:
+            self._update_layer_previews()
+            if self.canvas.tool_mode == "transform":
+                self._schedule_session_save()
     def apply_wand(self,xi,yi,inverse):
         if self.view == "Print detail":
             return

@@ -1132,3 +1132,86 @@ def test_mesh_reduction_keeps_grid_for_genuine_islands():
     mesh, _, pixel = mesh_inputs(p, mask, mask.astype(np.float32))
     assert mesh.shape == (12, 12) and pixel == 1
     assert len(connected_components(mesh)) == 2
+
+
+def test_floating_cleanup_edits_source_and_leaves_no_stationary_hole():
+    mask = np.zeros((24, 24), bool)
+    mask[5:10, 3:8] = True
+    mask[7, 12] = True
+    layer = Layer("Moved", mask, offset_x=2)
+    p = Project(np.zeros((24, 24, 3), np.uint8), [layer])
+    assert remove_floating_parts(p, 0) == 1
+    assert not layer.mask[7, 12]
+    assert not layer.output_subtractions.any()
+    p.transform_layer(0, "move", 7, 0)
+    assert p.output_mask(0)[5:10, 12:17].all()
+    assert p.output_mask(0).sum() == 25
+
+
+def test_old_output_edits_in_source_overlay_and_after_move():
+    mask = np.zeros((20, 20), bool)
+    mask[3:8, 3:8] = True
+    layer = Layer("Edited", mask, offset_x=2)
+    p = Project(np.zeros((20, 20, 3), np.uint8), [layer])
+    layer.output_subtractions[5, 8] = True
+    layer.output_additions[10, 11] = True
+    assert np.array_equal(layer.source_overlay()[:, :-2], p.output_mask(0)[:, 2:])
+    p.transform_layer(0, "move", 2, 0)
+    assert p.output_mask(0)[5, 8]
+    assert not p.output_mask(0)[5, 10]
+    assert p.output_mask(0)[10, 11]
+
+
+def test_moving_magnified_mask_keeps_partial_pixel_cut():
+    mask = np.ones((12, 12), bool)
+    layer = Layer("Large", mask, scale=2)
+    p = Project(np.zeros((12, 12, 3), np.uint8), [layer])
+    layer.output_subtractions[6, 6] = True
+    assert layer.source_overlay()[6, 6]
+    p.transform_layer(0, "move", 2, 0)
+    output = p.output_mask(0)
+    assert output[6, 6] and not output[6, 8] and output[6, 9]
+
+
+def test_reexpanding_compressed_mask_does_not_restore_striped_floating_parts():
+    for angle in (0, 90, 27):
+        mask = np.zeros((80, 80), bool)
+        mask[10:26, 24:40] = True
+        mask[42:70, 20:60] = True
+        layer = Layer("Compressed", mask, scale_y=.5, rotation_degrees=angle)
+        p = Project(np.zeros((80, 80, 3), np.uint8), [layer])
+        assert remove_floating_parts(p, 0) > 0
+        p.transform_layer(0, "resize", 0, 14)
+        assert not layer.mask[12:24, 26:38].any()
+        assert layer.mask[42:70, 20:60].all()
+        if angle == 0:
+            assert not p.output_mask(0)[:40].any()
+
+
+def test_compressed_subtraction_survives_drag_and_resize():
+    layer = Layer("Target", np.ones((32, 32), bool), scale_y=.5)
+    p = Project(np.zeros((32, 32, 3), np.uint8), [layer])
+    layer.output_subtractions[10:14] = True
+    assert not layer.source_overlay()[4:12].any()
+    p.transform_layer(0, "move", 0, 1)
+    p.transform_layer(0, "resize", 0, 16)
+    assert not p.output_mask(0)[5:13].any()
+    assert p.output_mask(0)[13:].all()
+
+
+def test_cleanup_removes_invisible_stripes_and_preserves_clipped_body():
+    body = np.zeros((40, 40), bool)
+    body[12:32, :30] = True
+    layer = Layer("Castle", body.copy(), scale_y=.5, offset_x=-5)
+    layer.mask[2:10:2, 10:18] = True
+    layer.mask[12:30, 1:3] = True
+    layer.mask[34:38, :3] = True
+    p = Project(np.zeros((40, 40, 3), np.uint8), [layer])
+    before = p.output_mask(0)
+    assert not floating_parts(before).any()
+    assert remove_floating_parts(p, 0) == 44
+    assert np.array_equal(before, p.output_mask(0))
+    p.transform_layer(0, "move", 5, 0)
+    p.transform_layer(0, "resize", 0, 10)
+    assert np.array_equal(p.output_mask(0), body)
+    assert remove_floating_parts(p, 0) == 0

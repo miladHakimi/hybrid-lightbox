@@ -115,17 +115,49 @@ def floating_parts(mask):
     return result
 
 
-def remove_floating_parts(project, layer_index):
-    """Remove detached pixels from a layer's output mask and return their count."""
-    detached = floating_parts(project.output_mask(layer_index))
+def hidden_floating_parts(layer, output, detached):
+    """Find detached source islands that have no pixels in the retained output."""
+    hidden = np.zeros_like(layer.mask)
+    if not output.any() or not (layer.offset_x or layer.offset_y or layer.rotation_degrees
+                                or layer.output_scale_x != 1 or layer.output_scale_y != 1):
+        return hidden
+    indices = layer.source_indices()
+    retained = np.zeros_like(layer.mask)
+    retained.flat[indices[output & ~detached & (indices >= 0)]] = True
+    if not (retained & layer.mask).any():
+        return hidden
+    # Keep entire components that contribute to the main body, including
+    # clipped edges and islands joined by an output pen stroke.
+    components = connected_components(layer.mask)
+    largest = max(components, key=len)
+    for component in components:
+        y, x = component.T
+        if component is not largest and not retained[y, x].any():
+            hidden[y, x] = True
+    return hidden
+
+
+def remove_floating_parts(project, layer_index, *, selection=None):
+    """Clean the output and any disconnected remnants skipped by resampling."""
+    layer = project.layers[layer_index]
+    if selection is None:
+        output = project.output_mask(layer_index)
+        detached = floating_parts(output)
+        hidden = hidden_floating_parts(layer, output, detached)
+    else:
+        detached, hidden = selection
     count = int(detached.sum())
-    if count:
-        layer = project.layers[layer_index]
+    if hidden.any():
+        sampled = np.zeros_like(hidden)
+        indices = layer.source_indices()
+        sampled.flat[indices[detached & (indices >= 0)]] = True
+        count += int((hidden & ~sampled).sum())
+        layer.mask[hidden] = False
+    if detached.any():
         if layer.output_subtractions is None:
             layer.output_subtractions = np.zeros_like(detached)
         layer.output_subtractions |= detached
-        if layer.output_additions is not None:
-            layer.output_additions[detached] = False
+        layer.apply_output_cuts()
     return count
 
 

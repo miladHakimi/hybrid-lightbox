@@ -128,7 +128,7 @@ def test_floating_parts_button_opens_diagnostic_layer_view():
     assert "self.floating_parts_button.clicked.connect(self.highlight_floating_parts)" in source
     assert 'self.view_box.setCurrentText("Floating parts")' in implementation
     assert 'elif self.view=="Floating parts"' in source
-    assert "floating_parts_preview(self.project.output_mask(layer_index))" in source
+    assert "floating_parts_preview(output)" in source
 
 
 def test_delete_floating_parts_button_removes_only_detached_output_and_is_undoable():
@@ -179,7 +179,7 @@ def test_delete_floating_parts_control_is_wired_to_the_floating_view():
     assert "self.floating_parts_button.setVisible(view != 'Floating parts')" in methods["set_view"]
     assert "self.delete_floating_parts_button.setVisible(view == 'Floating parts')" in methods["set_view"]
     assert "self.record_history()" in methods["delete_floating_parts"]
-    assert "remove_floating_parts(self.project, layer_index)" in methods["delete_floating_parts"]
+    assert "remove_floating_parts(self.project, layer_index, selection=(detached, hidden))" in methods["delete_floating_parts"]
 
 
 def test_backlit_preview_excludes_the_current_segment_highlight():
@@ -511,6 +511,63 @@ def test_face_down_export_checkbox_is_opt_in():
              patch.object(app.QMessageBox, "information"), patch.object(app, "export", return_value=[]) as export:
             window.export_stls()
             assert export.call_args.kwargs["face_down"] is True
+    """)
+    subprocess.run([sys.executable, "-c", script], check=True,
+                   env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+
+
+def test_transform_pointer_tracking_and_release():
+    pytest.importorskip("PySide6")
+    script = textwrap.dedent("""
+        import os
+        import numpy as np
+        from unittest.mock import Mock
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import Qt, QPoint
+        from PySide6.QtTest import QTest
+        from lightbox.app import MainWindow
+        from lightbox.model import Layer, Project
+
+        app = QApplication([])
+        MainWindow._restore_session = lambda self: None
+        MainWindow._schedule_session_save = lambda self: None
+        w = MainWindow()
+        mask = np.zeros((400, 400), bool)
+        mask[100:180, 60:190] = True
+        layer = Layer("Off center", mask.copy())
+        w.set_project(Project(np.zeros((400,400,3), np.uint8), [layer]))
+        w.show()
+        w.tool_box.setCurrentText("Transform")
+        app.processEvents()
+        canvas = w.canvas
+        w._update_layer_previews = Mock()
+        w._schedule_session_save = Mock()
+
+        def drag(start, delta):
+            w._update_layer_previews.reset_mock()
+            w._schedule_session_save.reset_mock()
+            QTest.mousePress(canvas, Qt.LeftButton, Qt.NoModifier, start)
+            QTest.mouseMove(canvas, start + delta / 2)
+            w._update_layer_previews.assert_not_called()
+            w._schedule_session_save.assert_not_called()
+            QTest.mouseRelease(canvas, Qt.LeftButton, Qt.NoModifier, start + delta)
+            w._update_layer_previews.assert_called_once()
+            w._schedule_session_save.assert_called_once()
+            assert np.array_equal(mask, layer.mask)
+            return canvas._transform_rect()
+
+        rect = canvas._transform_rect()
+        delta = QPoint(30, 20)
+        moved = drag(rect.center(), delta)
+        assert (moved.center() - rect.center() - delta).manhattanLength() <= 3
+        resized = drag(moved.bottomRight(), delta)
+        assert (resized.topLeft() - moved.topLeft()).manhattanLength() <= 4
+        assert (resized.bottomRight() - moved.bottomRight() - delta).manhattanLength() <= 4
+        handle = canvas._rotation_handle(resized).center()
+        rotated = drag(handle, QPoint(20, 0))
+        assert layer.rotation_degrees < 0
+        assert (rotated.center() - resized.center()).manhattanLength() <= 5
+        os._exit(0)
     """)
     subprocess.run([sys.executable, "-c", script], check=True,
                    env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})

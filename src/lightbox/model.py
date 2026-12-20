@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from functools import lru_cache
+import math
 import copy
 import io
 import json
@@ -88,6 +90,76 @@ class Layer:
     @property
     def output_scale_y(self) -> float:
         return self.scale if self.scale_y is None else self.scale_y
+
+    def source_indices(self):
+        return brush_source_indices(self.mask.shape, self.offset_x, self.offset_y,
+                                    self.output_scale_x, self.output_scale_y, self.rotation_degrees)
+
+    def source_overlay(self, region=np.s_[:, :]):
+        """Show output edits on the original image, retaining off-canvas source pixels."""
+        added, cut = self.output_additions, self.output_subtractions
+        if not (self.offset_x or self.offset_y or self.rotation_degrees or
+                self.output_scale_x != 1 or self.output_scale_y != 1):
+            result = self.mask[region].copy()
+            if added is not None:
+                result |= added[region]
+            if cut is not None:
+                result &= ~cut[region]
+            return result
+        if not ((added is not None and added.any()) or (cut is not None and cut.any())):
+            return self.mask[region]
+        indices = self.source_indices()
+        result = self.mask.copy()
+        if cut is not None and cut.any():
+            result[self.fully_cut_pixels(cut)] = False
+        if added is not None:
+            visible = added if cut is None else added & ~cut
+            result.flat[indices[visible & (indices >= 0)]] = True
+        return result[region]
+
+    def project_to_source(self, region):
+        """Map every source pixel center into the displayed raster, including skipped rows."""
+        h, w = self.mask.shape
+        sw = max(1, round(w * self.output_scale_x))
+        sh = max(1, round(h * self.output_scale_y))
+        angle = self.rotation_degrees
+        rw, rh = (Image.new("1", (sw, sh)).rotate(angle, expand=True).size
+                  if angle else (sw, sh))
+        cx = round((w - rw) / 2 + self.offset_x) + rw / 2
+        cy = round((h - rh) / 2 + self.offset_y) + rh / 2
+        cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        matrix = (cos * sw / w, sin * sh / h, cx - (cos * sw + sin * sh) / 2,
+                  -sin * sw / w, cos * sh / h, cy + (sin * sw - cos * sh) / 2)
+        return np.array(Image.fromarray(region).transform(
+            (w, h), Image.Transform.AFFINE, matrix, resample=Image.Resampling.NEAREST))
+
+    def fully_cut_pixels(self, cut):
+        # A magnified pixel may also contribute to the retained component.
+        indices = self.source_indices()
+        removed = self.project_to_source(cut)
+        removed.flat[indices[cut & (indices >= 0)]] = True
+        removed.flat[indices[~cut & (indices >= 0)]] = False
+        return removed
+
+    def apply_output_cuts(self, *, next_offset=None):
+        """Commit cuts at the old placement before changing layer coordinates."""
+        cut = self.output_subtractions
+        if cut is None or not cut.any():
+            return
+        if self.output_additions is not None:
+            self.output_additions[cut] = False
+        self.mask[self.fully_cut_pixels(cut)] = False
+        # Only a partially erased magnified pixel needs an output correction.
+        indices = self.source_indices()
+        cut &= (indices >= 0) & self.mask.flat[indices]
+        if next_offset is not None and cut.any():
+            dx, dy = next_offset
+            y, x = np.nonzero(cut)
+            x += round(dx) - round(self.offset_x)
+            y += round(dy) - round(self.offset_y)
+            inside = (x >= 0) & (x < cut.shape[1]) & (y >= 0) & (y < cut.shape[0])
+            cut.fill(False)
+            cut[y[inside], x[inside]] = True
 
 
 @dataclass
@@ -236,9 +308,13 @@ class Project:
             raise IndexError("Layer index is out of range")
         layer = self.layers[index]
         if mode == "move":
+            layer.apply_output_cuts(next_offset=(layer.offset_x + delta_x, layer.offset_y + delta_y))
             layer.offset_x += delta_x
             layer.offset_y += delta_y
             return
+        if mode in ("rotate", "resize"):
+            layer.apply_output_cuts()
+            layer.output_subtractions.fill(False)
         if mode == "rotate":
             layer.rotation_degrees = (layer.rotation_degrees + delta_x + 180) % 360 - 180
             return
@@ -602,6 +678,15 @@ class Project:
                    meta.get("backing_thickness_mm", 0.6), meta.get("frame_width_mm", 1.0),
                    meta.get("frame_thickness_mm", 3.0), segments, meta.get("print_smoothing_mm", 0.0),
                    sources, meta.get("active_source_index", 0))
+
+
+@lru_cache(maxsize=1)
+def brush_source_indices(shape, dx, dy, sx, sy, angle):
+    """Match Pillow's exact resize, rotated bounds and placement rounding."""
+    # Zero is padding outside the layer. Each other value identifies one
+    # source pixel, even when multiple output pixels sample that same point.
+    labels = np.arange(1, math.prod(shape) + 1, dtype=np.int32).reshape(shape)
+    return transform_array(labels, dx, dy, sx, sy, angle, nearest=True) - 1
 
 
 def transform_array(array: np.ndarray, offset_x: float, offset_y: float,
