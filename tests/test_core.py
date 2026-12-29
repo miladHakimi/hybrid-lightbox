@@ -1229,3 +1229,17 @@ def test_cleanup_removes_invisible_stripes_and_preserves_clipped_body():
     p.transform_layer(0, "resize", 0, 10)
     assert np.array_equal(p.output_mask(0), body)
     assert remove_floating_parts(p, 0) == 0
+
+
+def test_layers_created_after_the_project_can_be_transformed():
+    for create in (lambda p: p.add_blank_layer(), lambda p: p.set_layer_count(2)):
+        for mode, delta in (("rotate", 15), ("resize", 4), ("move", 3)):
+            project = Project(np.zeros((20, 20, 3), np.uint8), [Layer("First", np.ones((20, 20), bool))])
+            create(project)
+            layer = project.layers[1]
+            layer.mask[5:10, 5:10] = True
+            project.transform_layer(1, mode, delta, 0)
+            assert project.output_mask(1).any()
+            assert not layer.output_subtractions.any()
+        project.resize_canvas(30, 30, True)
+        assert layer.output_subtractions.shape == (30, 30)
