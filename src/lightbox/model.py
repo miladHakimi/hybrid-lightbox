@@ -83,6 +83,13 @@ class Layer:
     rotation_degrees: float = 0.0
     output_subtractions: np.ndarray | None = None
 
+    def __post_init__(self) -> None:
+        # Layers added after the project is created also need editable outputs.
+        if self.output_additions is None:
+            self.output_additions = np.zeros(self.mask.shape, dtype=bool)
+        if self.output_subtractions is None:
+            self.output_subtractions = np.zeros(self.mask.shape, dtype=bool)
+
     @property
     def output_scale_x(self) -> float:
         return self.scale if self.scale_x is None else self.scale_x
