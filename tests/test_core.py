@@ -379,18 +379,32 @@ def test_components():
 
 
 def test_floating_parts_excludes_largest_connected_body_and_highlights_rest():
-    mask=np.zeros((7,9),bool)
+    mask=np.zeros((9,11),bool)
     mask[1:5,1:5]=True
-    mask[0,8]=True
-    mask[5:7,7:9]=True
+    mask[1,8]=True
+    mask[6:8,7:9]=True
     detached=floating_parts(mask)
     assert detached.sum()==5
     assert not detached[1:5,1:5].any()
-    assert detached[0,8] and detached[5:7,7:9].all()
+    assert detached[1,8] and detached[6:8,7:9].all()
     preview,preview_detached=floating_parts_preview(mask)
     assert np.array_equal(preview_detached,detached)
     assert np.array_equal(preview[2,2],[139,108,255])
-    assert np.array_equal(preview[0,8],[255,220,140])
+    assert np.array_equal(preview[1,8],[255,220,140])
+
+
+def test_floating_parts_keeps_every_piece_attached_to_the_border():
+    anchored=np.zeros((20,20),bool)
+    anchored[0:2,3:5]=True
+    anchored[18:20,3:5]=True
+    anchored[9:11,0:2]=True
+    anchored[9:11,18:20]=True
+    body=np.zeros_like(anchored);body[5:9,5:9]=True
+    island=np.zeros_like(anchored);island[13,13]=True
+    assert np.array_equal(floating_parts(anchored|body|island),island)
+    project=Project(np.zeros((20,20,3),np.uint8),[Layer("Test",anchored|body|island)])
+    assert remove_floating_parts(project,0)==1
+    assert np.array_equal(project.output_mask(0),anchored|body)
 
 
 def test_floating_parts_is_empty_for_zero_or_one_component():
