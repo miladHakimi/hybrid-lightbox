@@ -102,15 +102,20 @@ def source_image_preview(image, mask, mask_source_index, active_source_index):
 
 
 def floating_parts(mask):
-    """Return every disconnected mask component except the largest one."""
+    """Return components that are neither the largest nor touching the border.
+
+    Material at the image border is held in place by the frame.
+    """
     source = np.asarray(mask, bool)
     result = np.zeros_like(source)
     components = connected_components(source)
     if len(components) <= 1:
         return result
     main_index = max(range(len(components)), key=lambda index: len(components[index]))
+    edge = np.array(source.shape) - 1
     for index, component in enumerate(components):
-        if index != main_index:
+        anchored = ((component == 0) | (component == edge)).any()
+        if index != main_index and not anchored:
             result[component[:, 0], component[:, 1]] = True
     return result
 
